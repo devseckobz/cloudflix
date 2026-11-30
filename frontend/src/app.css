@@ -1551,72 +1551,35 @@
   min-width: 0;
   max-width: 100%;
 }
-.cinema-cc-button {
+
+/* A YTS release ships a subtitle for every language it carries — 31 in a real
+   one. As chips that was a wall of buttons, first as a 1.9k px strip inside a
+   440 px box (28 tracks past the right edge) and then, once it wrapped, as five
+   rows of buttons that dwarfed the video. One dropdown holds all of them in a
+   single control, with "None" first, which is also the default: captions are
+   off until the viewer asks for a language. */
+.cinema-caption-select {
   flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 42px;
+  max-width: 190px;
   height: 34px;
-  padding: 0 10px;
+  gap: 6px;
+  padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--muted);
   color: var(--muted-foreground);
   font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.3px;
-  cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-}
-.cinema-cc-button:hover { color: var(--foreground); }
-.cinema-cc-button.active {
-  border-color: var(--primary);
-  background: var(--primary);
-  color: var(--primary-foreground);
-}
-/* A YTS release can carry a subtitle for every language it ships. In a single
-   row that meant a 1.9k px strip inside a 440 px box: 28 of 35 tracks sat past
-   the right edge, English among them, reachable only by a sideways scroll most
-   people never notice. The picker wraps onto as many rows as the languages
-   need, so every track is visible without scrolling in either direction. */
-.cinema-caption-languages {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  max-width: min(46vw, 440px);
-  /* No height cap. A cap only moved the problem: three rows fitted and the
-     remaining 13 languages were clipped vertically instead of horizontally,
-     which is just as invisible. Let the picker grow to as many rows as it
-     needs; the theater body scrolls, and the video keeps its own size because
-     the frame is sized by aspect ratio, not by the toolbar. */
-  overflow: visible;
-  padding: 2px 1px 4px;
-}
-.cinema-caption-languages button {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 30px;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--card);
-  color: var(--muted-foreground);
-  font-size: 11px;
   font-weight: 600;
-  line-height: 1.1;
-  white-space: nowrap;
   cursor: pointer;
 }
-.cinema-caption-languages button:hover { color: var(--foreground); }
-.cinema-caption-languages button.active {
-  border-color: color-mix(in oklch, var(--primary) 60%, var(--border));
-  background: color-mix(in oklch, var(--primary) 16%, transparent);
-  color: var(--foreground);
+.cinema-caption-select:hover { color: var(--foreground); }
+.cinema-caption-select [data-slot="select-value"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+/* Long language lists need to scroll inside the popover, not run off screen. */
+.cinema-caption-menu { max-height: 260px; }
 .cinema-download-button { flex: 0 0 auto; margin-left: 3px; white-space: nowrap; }
 .cinema-fullscreen-button { flex: 0 0 auto; margin-left: 3px; white-space: nowrap; }
 .cinema-player-actions button:focus-visible {
@@ -2110,7 +2073,12 @@
   .queue-item { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 10px 11px; padding: 11px; }
   .queue-art { flex: 0 0 42px; width: 42px; height: 60px; }
   .queue-item-heading { flex-wrap: wrap; gap: 6px; align-items: flex-start; }
-  .queue-item-heading h3 { font-size: 12.5px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  /* The title must stay on the same row as its status pill. Left at
+     flex:0 1 auto it did not shrink, so a long title (a real one: "Fast &
+     Furious: Hobbs & Shaw [Director's Cut] #1 — ½") ran underneath the pill
+     instead of wrapping inside its own box. flex:1 1 0 makes it take the row
+     minus the pill and wrap within that, so the pill never lands on top of it. */
+  .queue-item-heading h3 { flex: 1 1 0; font-size: 12.5px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .queue-actions { grid-column: 2; justify-content: flex-end; }
 
   .settings-page { padding: 0 15px; }
@@ -2140,9 +2108,9 @@
   .cinema-player-toolbar { padding: 10px 14px; flex-wrap: wrap; gap: 8px; }
   .cinema-video { max-height: 68dvh; }
   .cinema-player-actions { margin-left: 0; width: 100%; flex-wrap: wrap; gap: 8px; }
-  /* Keep CC, the language chips and Fullscreen together instead of pushing
-     Fullscreen to the far edge with a 200px gap. */
-  .cinema-caption-languages { max-width: 100%; flex: 1 1 100%; }
+  /* Keep the subtitle picker beside Download and Fullscreen instead of
+     stretching it across the row on a phone. */
+  .cinema-caption-select { max-width: 46vw; }
   .cinema-download-button, .cinema-fullscreen-button { margin-left: 0; flex: 0 0 auto; }
 
   .file-inspector { width: 100%; max-height: 93dvh; }

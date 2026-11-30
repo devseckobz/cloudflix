@@ -58,21 +58,23 @@ test('Escape dismisses the theater without touching the Files dialog',()=>{
  assert.match(component,/window\.removeEventListener\('keydown',handleEscape\)/)
 })
 
-test('CC toggle reveals subtitle shortcuts and only one text track is active',()=>{
+test('subtitle dropdown defaults to None and offers every track',()=>{
+ // A 31-language release is unreadable as chips, so the picker is one dropdown
+ // whose first option is None, which is also the default: no captions until the
+ // viewer picks a language.
  assert.match(component,/let ccEnabled = \$state\(false\)/)
- assert.match(component,/let selectedSubtitle = \$state\(0\)/)
- assert.match(component,/applySubtitleSelection\(playerVideo,ccEnabled\?selectedSubtitle:-1\)/)
- assert.match(component,/const toggleCaptions=/)
+ assert.match(component,/let selectedSubtitle = \$state\(-1\)/)
  assert.match(component,/const selectCaptionTrack=/)
- assert.match(footer,/class="cinema-cc-button"/)
- assert.match(footer,/aria-pressed=\{ccEnabled\}/)
- assert.match(footer,/onclick=\{toggleCaptions\}/)
- assert.match(footer,/\{#if ccEnabled\}[\s\S]*class="cinema-caption-languages"/)
- assert.match(footer,/role="group" aria-label="Available subtitles"/)
- assert.match(footer,/onclick=\{\(\)=>selectCaptionTrack\(i\)\}/)
+ assert.match(component,/ccEnabled=index>=0/)
+ assert.match(footer,/<Select\.Root/)
+ assert.match(footer,/<Select\.Trigger class="cinema-caption-select"/)
+ assert.match(footer,/<Select\.Item value="none">None<\/Select\.Item>/)
+ assert.match(footer,/\{#each playbackTracks as sub,i \(sub\.path\)\}[\s\S]*<Select\.Item value=\{String\(i\)\}>/)
+ assert.match(footer,/aria-label="Subtitles"/)
+ assert.doesNotMatch(footer,/class="cinema-cc-button"/)
+ assert.doesNotMatch(footer,/class="cinema-caption-languages"/)
  assert.match(footer,/onloadedmetadata=\{handleMetadata\}/)
  assert.match(footer,/onload=\{syncSubtitleTracks\}/)
- assert.doesNotMatch(footer,/default=\{i===0\}/)
 })
 
 test('MKV playback prepares a browser-compatible source and makes embedded CC tracks available',()=>{

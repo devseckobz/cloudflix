@@ -18,6 +18,7 @@
  import * as Avatar from '$lib/components/ui/avatar/index.js'
  import { Skeleton } from '$lib/components/ui/skeleton/index.js'
  import { Toggle } from '$lib/components/ui/toggle/index.js'
+ import * as Select from '$lib/components/ui/select/index.js'
  import { confirmDialog } from '$lib/components/ui/alert-dialog/index.js'
  import { Toaster, toast } from '$lib/components/ui/sonner/index.js'
  import { selectLibraryPage, countDownloading } from './lib/library.js'
@@ -26,7 +27,7 @@
  import {applySubtitleSelection} from './lib/subtitles.js'
  import {copyToClipboard} from './lib/clipboard.js'
  import {browserLabel,clientDetail,describeSession} from './lib/user-agent.js'
- import { Film, House, Download, Search, Pause, Play, Trash2, HardDrive, HardDriveDownload, Database, Settings, LogOut, Plus, X, CheckCircle2, Shield, Clapperboard, AlertCircle, Star, ChevronLeft, ChevronRight, Maximize2, MonitorPlay, MonitorSmartphone, Users, RefreshCw, ArrowUpCircle, Files, Copy, DownloadCloud } from '@lucide/svelte'
+ import { Film, House, Download, Search, Pause, Play, Trash2, HardDrive, HardDriveDownload, Database, Settings, LogOut, Plus, X, CheckCircle2, Shield, Clapperboard, AlertCircle, Star, ChevronLeft, ChevronRight, Maximize2, MonitorPlay, MonitorSmartphone, Users, RefreshCw, ArrowUpCircle, Files, Copy, DownloadCloud, Subtitles } from '@lucide/svelte'
 
  type Movie = {hash:string,title:string,year:string,genre:string,poster:string,backdrop:string,rating:number,size:number,completed:number,progress:number,status:string,converted?:boolean,error?:string,files:{path:string,size:number,completed?:number}[]}
  type InspectedFile = {path:string,size:number,selected:boolean}
@@ -61,7 +62,8 @@
  let mkvStatus = $state<MKVStatus|null>(null)
  let mkvPollActive=false
  let ccEnabled = $state(false)
- let selectedSubtitle = $state(0)
+ // -1 is "None": no captions are shown until the viewer picks a language.
+ let selectedSubtitle = $state(-1)
  let connected = $state(false)
  let version = $state('v0.1.0-alpha')
  let live:EventSource|null = null
@@ -165,18 +167,18 @@
  // Sonner owns the toast lifecycle (auto-dismiss, stacking, a11y live region).
  const notify=(message:string)=>toast.success(message)
  const fail=(message:string)=>toast.error(message)
+ // Captions are chosen from one dropdown whose first option is "None", so the
+ // control reads as a single value instead of a toggle plus a language grid.
+ // A YTS release can carry 31 languages; as chips that was an unreadable wall.
  const syncSubtitleTracks=()=>{
-   applySubtitleSelection(playerVideo,ccEnabled?selectedSubtitle:-1)
+   const index=selectedSubtitle
+   applySubtitleSelection(playerVideo,index)
  }
- const toggleCaptions=()=>{
-   if(!playbackTracks.length)return
-   ccEnabled=!ccEnabled
-   syncSubtitleTracks()
- }
- const selectCaptionTrack=(index:number)=>{
-   if(!Number.isInteger(index)||index<0||index>=playbackTracks.length)return
+ const selectCaptionTrack=(value:string)=>{
+   const index=Number(value)
+   if(!Number.isInteger(index)||index<-1||index>=playbackTracks.length)return
    selectedSubtitle=index
-   ccEnabled=true
+   ccEnabled=index>=0
    syncSubtitleTracks()
  }
  const loadMKVStatus=async(hash:string,path:string)=>{
@@ -292,7 +294,7 @@
  const openMovie=(movie:Movie,resume?:ResumeState|null)=>{
    playbackError=''
    playerVideo=null
-   selectedSubtitle=0
+   selectedSubtitle=-1
    ccEnabled=false
    mkvStatus=null
    closingTheater=false
@@ -320,7 +322,7 @@
    playerVideo=null
    selected=null
    mkvStatus=null
-   selectedSubtitle=0
+   selectedSubtitle=-1
    ccEnabled=false
    playbackError=''
    resumeTarget=null
@@ -1283,36 +1285,22 @@
       </div>
       <div class="cinema-player-actions">
        {#if playbackTracks.length}
-        <Tooltip.Root>
-         <Tooltip.Trigger>
-          {#snippet child({ props })}
-           <button
-            {...props}
-            class="cinema-cc-button"
-            class:active={ccEnabled}
-            type="button"
-            aria-label={ccEnabled?'Disable captions':'Enable captions'}
-            aria-pressed={ccEnabled}
-            title={ccEnabled?'Turn captions off':'Turn captions on'}
-            onclick={toggleCaptions}
-           >CC</button>
-          {/snippet}
-         </Tooltip.Trigger>
-         <Tooltip.Content>{ccEnabled?'Turn captions off':'Turn captions on'}</Tooltip.Content>
-        </Tooltip.Root>
-        {#if ccEnabled}
-         <div class="cinema-caption-languages" role="group" aria-label="Available subtitles">
+        <Select.Root
+         type="single"
+         value={selectedSubtitle>=0?String(selectedSubtitle):'none'}
+         onValueChange={(value:string)=>{if(value!==undefined&&value!==null)selectCaptionTrack(value)}}
+        >
+         <Select.Trigger class="cinema-caption-select" size="sm" aria-label="Subtitles">
+          <Subtitles size={14}/>
+          <Select.Value>{selectedSubtitle>=0?(playbackTracks[selectedSubtitle]?.label||'Subtitles'):'None'}</Select.Value>
+         </Select.Trigger>
+         <Select.Content class="cinema-caption-menu">
+          <Select.Item value="none">None</Select.Item>
           {#each playbackTracks as sub,i (sub.path)}
-           <button
-            type="button"
-            class:active={selectedSubtitle===i}
-            aria-pressed={selectedSubtitle===i}
-            title={'Use '+sub.label+' subtitles'}
-            onclick={()=>selectCaptionTrack(i)}
-           >{sub.label}</button>
+           <Select.Item value={String(i)}>{sub.label}</Select.Item>
           {/each}
-         </div>
-        {/if}
+         </Select.Content>
+        </Select.Root>
        {/if}
        <Tooltip.Root>
         <Tooltip.Trigger>

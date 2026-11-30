@@ -609,7 +609,19 @@
        fail('Set your TMDB API key in Settings before downloading a movie.')
        return
      }
-     await call('magnets','POST',{magnet:magnet.trim()})
+     // Queuing a magnet starts a real download of several GB, so confirm it
+     // first. This sits before the POST, not after: once the torrent is added
+     // the bytes are already on their way and a dialog would be theatre.
+     const pending=magnet.trim()
+     const free=storage?.known?formatBytes(storage.available):null
+     const ok=await confirmDialog({
+       title:'Start this download?',
+       description:'Cloudflix will fetch the movie and check its files before downloading any content.'
+         +(free?' You have '+free+' free.':''),
+       confirmLabel:'Start download',
+     })
+     if(ok!==true)return
+     await call('magnets','POST',{magnet:pending})
      magnet=''
      notify('Magnet queued. Checking its files for an MP4 or MKV movie before downloading.')
      await refresh()

@@ -1,0 +1,53 @@
+import {readFileSync} from 'node:fs'
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+
+const css=readFileSync(new URL('../src/app.css',import.meta.url),'utf8')
+const app=readFileSync(new URL('../src/App.svelte',import.meta.url),'utf8')
+
+// Strip comments first: rules are asserted on real declarations, so prose that
+// names a property (e.g. a comment explaining why it is absent) cannot match.
+const stripped=css.replace(new RegExp('/\\*[\\s\\S]*?\\*/','g'),'')
+
+function rule(selector){
+ const esc=selector.replace(new RegExp('[.*+?^${}()|[\\]\\\\]','g'),'\\$&')
+ return (stripped.match(new RegExp(esc+'\\s*\\{[^}]*\\}'))||[])[0]||''
+}
+
+// The subtitle Select portals its menu into <body> while the theater backdrop
+// sits at z-index 55. Paint containment on that backdrop cloistered the menu:
+// it measured 144x260 at a valid position and never painted.
+test('theater backdrop does not clip the portaled subtitle menu',()=>{
+ const backdrop=rule('.cinema-player-backdrop')
+ assert.ok(backdrop,'expected the backdrop rule')
+ assert.doesNotMatch(backdrop,/contain:\s*paint/,'paint containment clipped the menu')
+ assert.match(backdrop,/z-index: 55/)
+})
+
+test('the subtitle menu stacks above the theater backdrop',()=>{
+ const menu=rule('.cinema-caption-menu')
+ assert.ok(menu,'expected the caption menu rule')
+ const z=Number((menu.match(/z-index: (\d+)/)||[])[1])
+ const backdrop=Number((rule('.cinema-player-backdrop').match(/z-index: (\d+)/)||[])[1])
+ assert.ok(z>backdrop,'menu z-index '+z+' must exceed backdrop '+backdrop)
+})
+
+// All three toolbar controls must share one size; they used to be 34px/11.5px
+// against 28px/12.8px, which read as three different button families.
+test('toolbar controls share one size token',()=>{
+ // The tokens live in the actions rule that declares them; the first
+ // .cinema-player-actions block only handles layout.
+ const actions=(stripped.match(/\.cinema-player-actions \{[^}]*--toolbar-control-height:[^}]*\}/)||[])[0]||''
+ assert.match(actions,/--toolbar-control-height:/)
+ assert.match(actions,/--toolbar-control-font:/)
+ const select=rule('.cinema-caption-select')
+ assert.match(select,/height: var\(--toolbar-control-height\)/)
+ assert.match(select,/font-size: var\(--toolbar-control-font\)/)
+ assert.match(stripped,/\.cinema-player-actions \.cinema-download-button,[\s\S]*?height: var\(--toolbar-control-height\)/)
+ assert.match(stripped,/\.cinema-player-actions \.cinema-download-button,[\s\S]*?font-size: var\(--toolbar-control-font\)/)
+})
+
+test('subtitle dropdown offers None first and defaults to it',()=>{
+ assert.match(app,/let selectedSubtitle = \$state\(-1\)/)
+ assert.match(app,/<Select\.Item value="none">None<\/Select\.Item>/)
+})

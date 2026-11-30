@@ -90,7 +90,7 @@ wsl -d Debian -- bash -lc 'cd /mnt/d/cloudflix && go test -race ./cmd/cloudflix 
 
 # Frontend
 npm.cmd run check --prefix frontend      # must be 0 errors AND 0 warnings
-npm.cmd test --prefix frontend           # must never shrink (currently 85/85)
+npm.cmd test --prefix frontend           # must never shrink (currently 98/98)
 npm.cmd run build --prefix frontend      # writes static/dist
 
 # Shell scripts (mirrors the CI step)
@@ -131,6 +131,42 @@ If `npm.cmd test` fails with `spawn EPERM`, run each file directly instead:
   boundary conditions (e.g. narrowest and widest viewport), not just the happy path.
 - Report honest gaps. An unmeasured risk stated plainly is more useful than a
   confident guess.
+
+### Browser checks: one script file per task, not per step
+
+`ego-browser` is available on the Windows host (`ego-browser --version`). Use it
+when a claim needs real browser evidence, and follow its `ego-browser skill`
+guide. One rule matters most for keeping the working tree clean:
+
+**Reuse ONE task space and ONE script file per browser task, and delete both when done.**
+
+`taskSpace(name)` **creates** a space when the name is new — it does not look one
+up. Calling it with a slightly different name per step (`"dropdown bug"`, then
+`"dropdown live"`) opens a separate browser window each time and leaves them
+all running. Call it once with one stable name (`"cloudflix-ui"`), keep the
+handle, and close the pages when finished.
+
+Do not write `round-01.mjs`, `round-02.mjs`, `round-03.mjs`… The guide suggests
+a new file per round to avoid replaying old steps, and taking that literally
+left **34 throwaway scripts and 10 screenshots (1.9 MB)** behind in a single
+session for one cloudflix page check. Prefer, in order:
+
+1. **`-e` with a one-liner** for a single measurement — no file at all:
+   `ego-browser nodejs -e "await import('file:///C:/Users/<name>/ego/<task>/t.mjs')"`
+   only when a file is genuinely needed.
+2. **One `t.mjs`** rewritten with `write` for each new round of the same task,
+   in one task directory named for the goal (`C:/Users/<name>/ego/<task>/`).
+3. **Screenshots into that same task directory**, and only when the visual
+   result is the deliverable. Do not screenshot what a geometry number already
+   proves.
+
+Delete the task directory when the check is finished. On Windows write files
+with the `write` tool, never `Set-Content`/`>` (PowerShell 5.1 writes ANSI or
+UTF-16 and corrupts non-ASCII), and never pipe a script through `Get-Content`.
+
+Indent scripts with **exactly one space**, matching `App.svelte`: no tabs, no
+two-space or four-space blocks. The same applies to any scratch shell or Go
+file written under `tmp/`.
 
 ## Context discipline — keep requests under the payload limit
 

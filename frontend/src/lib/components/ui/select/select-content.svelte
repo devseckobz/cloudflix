@@ -3,8 +3,6 @@
 	import { cn, type WithoutChild } from "$lib/utils.js";
 	import type { WithoutChildrenOrChild } from "$lib/utils.js";
 	import SelectPortal from "./select-portal.svelte";
-	import SelectScrollDownButton from "./select-scroll-down-button.svelte";
-	import SelectScrollUpButton from "./select-scroll-up-button.svelte";
 	import type { ComponentProps } from "svelte";
 
 	let {
@@ -32,14 +30,20 @@
 		)}
 		{...restProps}
 	>
-		<SelectScrollUpButton />
+		<!-- No ScrollUp/DownButton: their only job is hover-to-autoscroll, and
+		     bits-ui fires onAutoScroll from onpointermove. A long language list
+		     therefore scrolled itself under a stationary mouse, which made the
+		     menu impossible to read. The viewport scrolls normally with the
+		     wheel or trackpad instead. -->
+		<!-- Viewport height is capped by the content, not fixed to the anchor
+		     height: with 32 options the fixed height clipped the list instead of
+		     letting the menu's own max-height scroll it. -->
 		<SelectPrimitive.Viewport
 			class={cn(
-				"h-(--bits-select-anchor-height) w-full min-w-(--bits-select-anchor-width) scroll-my-1"
+				"w-full min-w-(--bits-select-anchor-width) scroll-my-1"
 			)}
 		>
 			{@render children?.()}
 		</SelectPrimitive.Viewport>
-		<SelectScrollDownButton />
 	</SelectPrimitive.Content>
 </SelectPortal>

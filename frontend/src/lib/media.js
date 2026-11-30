@@ -15,6 +15,33 @@ const subtitleLanguages={
  zh:['zh','Chinese'],chi:['zh','Chinese'],zho:['zh','Chinese'],chinese:['zh','Chinese'],
  ar:['ar','Arabic'],ara:['ar','Arabic'],arabic:['ar','Arabic'],
  hi:['hi','Hindi'],hin:['hi','Hindi'],hindi:['hi','Hindi'],
+ // YTS-style releases ship a track per language with 3-letter filenames. Without
+ // these the chip fell back to the raw code ("gre", "cze", "nno", "ice"), which
+ // is unreadable in a picker that can hold dozens of tracks.
+ bg:['bg','Bulgarian'],bul:['bg','Bulgarian'],bulgarian:['bg','Bulgarian'],
+ cs:['cs','Czech'],cze:['cs','Czech'],ces:['cs','Czech'],czech:['cs','Czech'],
+ el:['el','Greek'],gre:['el','Greek'],ell:['el','Greek'],greek:['el','Greek'],
+ et:['et','Estonian'],est:['et','Estonian'],estonian:['et','Estonian'],
+ he:['he','Hebrew'],heb:['he','Hebrew'],hebrew:['he','Hebrew'],
+ hr:['hr','Croatian'],hrv:['hr','Croatian'],croatian:['hr','Croatian'],
+ hu:['hu','Hungarian'],hun:['hu','Hungarian'],hungarian:['hu','Hungarian'],
+ is:['is','Icelandic'],ice:['is','Icelandic'],isl:['is','Icelandic'],icelandic:['is','Icelandic'],
+ lt:['lt','Lithuanian'],lit:['lt','Lithuanian'],lithuanian:['lt','Lithuanian'],
+ lv:['lv','Latvian'],lav:['lv','Latvian'],latvian:['lv','Latvian'],
+ nb:['nb','Norwegian'],nno:['nb','Norwegian'],nn:['nb','Norwegian'],nob:['nb','Norwegian'],
+ pl:['pl','Polish'],pol:['pl','Polish'],polish:['pl','Polish'],
+ ro:['ro','Romanian'],rum:['ro','Romanian'],ron:['ro','Romanian'],romanian:['ro','Romanian'],
+ ru:['ru','Russian'],rus:['ru','Russian'],russian:['ru','Russian'],
+ sk:['sk','Slovak'],slo:['sk','Slovak'],slk:['sk','Slovak'],slovak:['sk','Slovak'],
+ sl:['sl','Slovenian'],slv:['sl','Slovenian'],slovenian:['sl','Slovenian'],
+ sr:['sr','Serbian'],srp:['sr','Serbian'],serbian:['sr','Serbian'],
+ th:['th','Thai'],tha:['th','Thai'],thai:['th','Thai'],
+ tr:['tr','Turkish'],tur:['tr','Turkish'],turkish:['tr','Turkish'],
+ uk:['uk','Ukrainian'],ukr:['uk','Ukrainian'],ukrainian:['uk','Ukrainian'],
+ vi:['vi','Vietnamese'],vie:['vi','Vietnamese'],vietnamese:['vi','Vietnamese'],
+ id:['id','Indonesian'],ind:['id','Indonesian'],indonesian:['id','Indonesian'],
+ ms:['ms','Malay'],may:['ms','Malay'],msa:['ms','Malay'],malay:['ms','Malay'],
+ fa:['fa','Persian'],per:['fa','Persian'],fas:['fa','Persian'],persian:['fa','Persian'],
 } 
 /**
  * @param {string} name A subtitle filename without its .srt extension.
@@ -53,15 +80,28 @@ export function findPlayback(files){
      const exact=stem.toLowerCase()===base.toLowerCase()
      const langSuffix=directory.toLowerCase()===videoDir.toLowerCase()&&file.toLowerCase().startsWith(videoFile.toLowerCase()+'.')
      const loose=directory.toLowerCase()===videoDir.toLowerCase()
+     // A track in a Subs/ folder is a per-language companion, not a whole
+     // release: it only belongs to this movie when its name is a language. A
+     // stray "Scene.Notes.srt" next to the movie must not become a caption.
      const score=exact?4:langSuffix?3:loose?2:1
      // Recognize language codes (including ISO-639-2 aliases such as
      // dan/fin/nor/swe) and descriptive names in nested Subs/ folders.
      const recognized=detectSubtitleLanguage(file)
      const language=recognized?.language||'en'
-     const label=recognized?.label||(exact?'Default':file.replace(/[._-]/g,' ').slice(0,48)||'Subtitles')
+     let label=recognized?.label||(exact?'Default':file.replace(/[._-]/g,' ').slice(0,48)||'Subtitles')
      return {...f,language,label,score}
    })
+   // YTS releases ship the same language more than once: "Subs/European.por.srt"
+   // and "Subs/Brazilian.por.srt" are both Portuguese, and "Subs/por.srt" can
+   // be a third. Those collapse into one chip, which is what stops a 35-track
+   // release from repeating "Portuguese" and burying English 28 tracks deep.
+   //
+   // The key includes rank: a movie's own companion subtitle and a subtitle in
+   // another folder are different files that merely share a language, and the
+   // player offers both. Collapsing on language alone silently dropped real
+   // English subtitles behind a higher-ranked French one.
    .sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path))
+   .filter((sub,i,all)=>all.findIndex(s=>s.language===sub.language&&s.score===sub.score)===i)
  return {video,subtitles}
 }
 

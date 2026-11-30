@@ -1575,15 +1575,24 @@
   background: var(--primary);
   color: var(--primary-foreground);
 }
+/* A YTS release can carry a subtitle for every language it ships. In a single
+   row that meant a 1.9k px strip inside a 440 px box: 28 of 35 tracks sat past
+   the right edge, English among them, reachable only by a sideways scroll most
+   people never notice. The picker wraps onto as many rows as the languages
+   need, so every track is visible without scrolling in either direction. */
 .cinema-caption-languages {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   max-width: min(46vw, 440px);
-  overflow-x: auto;
-  overflow-y: hidden;
+  /* No height cap. A cap only moved the problem: three rows fitted and the
+     remaining 13 languages were clipped vertically instead of horizontally,
+     which is just as invisible. Let the picker grow to as many rows as it
+     needs; the theater body scrolls, and the video keeps its own size because
+     the frame is sized by aspect ratio, not by the toolbar. */
+  overflow: visible;
   padding: 2px 1px 4px;
-  scrollbar-width: thin;
 }
 .cinema-caption-languages button {
   flex: 0 0 auto;
@@ -2133,7 +2142,7 @@
   .cinema-player-actions { margin-left: 0; width: 100%; flex-wrap: wrap; gap: 8px; }
   /* Keep CC, the language chips and Fullscreen together instead of pushing
      Fullscreen to the far edge with a 200px gap. */
-  .cinema-caption-languages { max-width: 100%; flex: 1 1 auto; }
+  .cinema-caption-languages { max-width: 100%; flex: 1 1 100%; }
   .cinema-download-button, .cinema-fullscreen-button { margin-left: 0; flex: 0 0 auto; }
 
   .file-inspector { width: 100%; max-height: 93dvh; }

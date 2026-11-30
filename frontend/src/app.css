@@ -1572,12 +1572,20 @@
   --toolbar-control-font: 11.5px;
   --toolbar-control-pad: 0 10px;
 }
+/* The caption trigger sets its own horizontal inset (11px, 10px on a phone)
+   because it must line up its icon and chevron with the two buttons; it still
+   takes the height and type size from the tokens above. */
 .cinema-caption-select {
   flex: 0 0 auto;
   max-width: 190px;
   height: var(--toolbar-control-height);
   gap: 6px;
-  padding: var(--toolbar-control-pad);
+  /* The shadcn size="sm" trigger ships pr-2 pl-2.5 (8px / 10px). With the
+     label sitting against that 10px edge the control read as cramped, so both
+     sides get one even 11px inset, which also lines the chevron up with the
+     Download and Fullscreen buttons beside it. */
+  padding-block: 0;
+  padding-inline: 11px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--muted);
@@ -1585,8 +1593,30 @@
   font-size: var(--toolbar-control-font);
   font-weight: 600;
   cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
-.cinema-caption-select:hover { color: var(--foreground); }
+/* The whole trigger is a button, so hover must read on the control itself: the
+   label, the icon AND the chevron all lift, the fill and border reply, and the
+   open state stays lit while the menu is on screen. Previously only the label
+   changed colour, which barely registered next to the two buttons beside it. */
+.cinema-caption-select:hover,
+.cinema-caption-select[data-state="open"] {
+  border-color: color-mix(in oklch, var(--border), var(--foreground) 18%);
+  background: var(--accent);
+  color: var(--foreground);
+}
+.cinema-caption-select svg { color: inherit; }
+/* The label + icon group. As a block it can shrink (min-width: 0), so a long
+   language name ellipsizes inside it instead of pushing the chevron, while the
+   trigger's own justify-between keeps the icon at the left edge and the
+   chevron at the right one. */
+.cinema-caption-face {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
 .cinema-caption-select [data-slot="select-value"] {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1596,7 +1626,35 @@
    z-index is raised past the theater backdrop (55): the menu is portaled into
    <body>, so it is a sibling of the backdrop, not a child, and the shadcn
    default of 50 would put it underneath. */
-.cinema-caption-menu { max-height: 260px; z-index: 60; }
+/* The menu is the one place with 30+ entries, so its rows get their own inset
+   instead of the shadcn default: a highlighted row used to run the full width
+   and right up to the rounded corners, and the text sat 6px from the left
+   edge. The container now insets every row by 4px and the rows carry their own
+   rounded highlight, so both the text and the hover state clear the edge. */
+.cinema-caption-menu {
+  max-height: 260px;
+  z-index: 60;
+  padding: 4px;
+}
+.cinema-caption-menu [data-slot="select-item"] {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  transition: background-color 0.1s ease, color 0.1s ease;
+}
+/* A selected language keeps the brand accent, so "which one is on" is visible
+   at a glance instead of only through the 16px check mark. The highlight still
+   wins on hover, so the pointer always has a clear target. */
+.cinema-caption-menu [data-slot="select-item"][data-selected] {
+  color: var(--primary);
+  font-weight: 600;
+}
+.cinema-caption-menu [data-slot="select-item"][data-highlighted] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
 /* The Download and Fullscreen buttons are shadcn Button components, whose
    own size classes would otherwise win: pin them to the same tokens. */
 .cinema-player-actions .cinema-download-button,
@@ -1609,7 +1667,8 @@
   white-space: nowrap;
 }
 .cinema-download-button, .cinema-fullscreen-button { margin-left: 3px; }
-.cinema-player-actions button:focus-visible {
+.cinema-player-actions button:focus-visible,
+.cinema-caption-select:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
@@ -2137,7 +2196,7 @@
   .cinema-player-actions { margin-left: 0; width: 100%; flex-wrap: wrap; gap: 8px; }
   /* Keep the subtitle picker beside Download and Fullscreen instead of
      stretching it across the row on a phone. */
-  .cinema-caption-select { max-width: 46vw; }
+  .cinema-caption-select { max-width: 46vw; padding-inline: 10px; }
   .cinema-download-button, .cinema-fullscreen-button { margin-left: 0; flex: 0 0 auto; }
 
   .file-inspector { width: 100%; max-height: 93dvh; }
@@ -2170,6 +2229,8 @@
   .movie-library-card,
   .queue-progress-bar [data-slot="progress-indicator"],
   .status-dot { transition: none; }
+  .cinema-caption-select,
+  .cinema-caption-menu [data-slot="select-item"] { transition: none; }
   .pin-otp-invalid { animation: none; }
   /* Sonner animates its own toasts; opt out of the slide/fade entirely. */
   [data-sonner-toaster] [data-sonner-toast] { animation: none !important; transition: none !important; }

@@ -1303,8 +1303,10 @@
          onValueChange={(value:string)=>{if(value!==undefined&&value!==null)selectCaptionTrack(value)}}
         >
          <Select.Trigger class="cinema-caption-select" size="sm" aria-label="Subtitles">
-          <Subtitles size={14}/>
-          <Select.Value>{selectedSubtitle>=0?(playbackTracks[selectedSubtitle]?.label||'Subtitles'):'None'}</Select.Value>
+          <span class="cinema-caption-face">
+           <Subtitles size={14}/>
+           <Select.Value>{selectedSubtitle>=0?(playbackTracks[selectedSubtitle]?.label||'Subtitles'):'None'}</Select.Value>
+          </span>
          </Select.Trigger>
          <Select.Content class="cinema-caption-menu">
           <Select.Item value="none">None</Select.Item>

@@ -90,7 +90,7 @@ wsl -d Debian -- bash -lc 'cd /mnt/d/cloudflix && go test -race ./cmd/cloudflix 
 
 # Frontend
 npm.cmd run check --prefix frontend      # must be 0 errors AND 0 warnings
-npm.cmd test --prefix frontend           # must never shrink (currently 98/98)
+npm.cmd test --prefix frontend           # must never shrink (currently 102/102)
 npm.cmd run build --prefix frontend      # writes static/dist
 
 # Shell scripts (mirrors the CI step)
@@ -143,8 +143,21 @@ guide. One rule matters most for keeping the working tree clean:
 `taskSpace(name)` **creates** a space when the name is new — it does not look one
 up. Calling it with a slightly different name per step (`"dropdown bug"`, then
 `"dropdown live"`) opens a separate browser window each time and leaves them
-all running. Call it once with one stable name (`"cloudflix-ui"`), keep the
-handle, and close the pages when finished.
+all running. Call it once with one stable name (`"cloudflix-ui"`), reuse the
+numeric id it prints, and end it.
+
+**Always close the space in the last script of the reply:**
+
+```js
+const task = await taskSpace(<id>); // the id printed earlier in this reply
+await task.finish({ keep: [] });    // close it and every tab in it
+```
+
+Closing individual Pages is not enough — `page.close()` can leave the space
+itself alive, so the window stays in the spaces list. `finish({ keep: [] })` is
+the only call that ends the space. `keep` is a rare exception for a Page the
+user asked to keep. Verify with `taskSpace(<id>)` afterwards: it must fail with
+"task space not found".
 
 Do not write `round-01.mjs`, `round-02.mjs`, `round-03.mjs`… The guide suggests
 a new file per round to avoid replaying old steps, and taking that literally

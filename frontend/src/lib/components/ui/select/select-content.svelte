@@ -9,6 +9,10 @@
 		ref = $bindable(null),
 		class: className,
 		sideOffset = 4,
+		// bits-ui defaults this to 0, so a menu long enough to hit the screen
+		// edge was sized and shifted flush against it, with its first row
+		// sliced by the window. A small margin keeps a full frame around it.
+		collisionPadding = 8,
 		portalProps,
 		children,
 		preventScroll = true,
@@ -22,6 +26,7 @@
 	<SelectPrimitive.Content
 		bind:ref
 		{sideOffset}
+		{collisionPadding}
 		{preventScroll}
 		data-slot="select-content"
 		class={cn(
@@ -35,12 +40,17 @@
 		     therefore scrolled itself under a stationary mouse, which made the
 		     menu impossible to read. The viewport scrolls normally with the
 		     wheel or trackpad instead. -->
-		<!-- Viewport height is capped by the content, not fixed to the anchor
-		     height: with 32 options the fixed height clipped the list instead of
-		     letting the menu's own max-height scroll it. -->
+		<!-- The viewport stretches to the full height of its content with
+		     max-h-none. Left to shrink-to-fit it settled ~10px short of the
+		     content, so the last language rendered with part of its glyphs shorn
+		     off and an empty strip of popover sat beneath it. The content's own
+		     max-h-(--bits-select-content-available-height) is what limits the
+		     menu and turns the overflow into a scroll.
+		     The `.optional` selector only exists to keep tailwind from dropping
+		     max-h-none as redundant against scroll-my-1; both are wanted. -->
 		<SelectPrimitive.Viewport
 			class={cn(
-				"w-full min-w-(--bits-select-anchor-width) scroll-my-1"
+				"w-full min-w-(--bits-select-anchor-width) scroll-my-1 optional:data-select-viewport max-h-none"
 			)}
 		>
 			{@render children?.()}

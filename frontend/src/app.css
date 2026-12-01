@@ -1626,13 +1626,19 @@
    z-index is raised past the theater backdrop (55): the menu is portaled into
    <body>, so it is a sibling of the backdrop, not a child, and the shadcn
    default of 50 would put it underneath. */
+/* Height is deliberately NOT capped here any more. A fixed 260px showed 7.5
+   rows of 33px — a real language name cut through the middle, with empty
+   popover under it — and left half the screen unused when the picker opens
+   upward into a tall window. The shared select-content already caps itself at
+   --bits-select-content-available-height, which bits-ui measures against the
+   viewport (minus its padding) on whichever side the menu opens, so the list
+   now fills the room it actually has. */
 /* The menu is the one place with 30+ entries, so its rows get their own inset
    instead of the shadcn default: a highlighted row used to run the full width
    and right up to the rounded corners, and the text sat 6px from the left
    edge. The container now insets every row by 4px and the rows carry their own
    rounded highlight, so both the text and the hover state clear the edge. */
 .cinema-caption-menu {
-  max-height: 260px;
   z-index: 60;
   padding: 4px;
 }

@@ -25,7 +25,7 @@
  import {audioTrackOptions,findPlayback,mediaURL,saveMedia} from './lib/media.js'
  import {createVersionReloadMonitor} from './lib/version-reload.js'
  import {applySubtitleSelection} from './lib/subtitles.js'
- import {findSavedAudio,findSavedCaption,loadPlaybackPreferences,savePlaybackPreferences} from './lib/playback-preferences.js'
+ import {findSavedAudio,findSavedCaption,loadPlaybackPreferences,needsExplicitAudioSelection,savePlaybackPreferences} from './lib/playback-preferences.js'
  import type {PlaybackPreferences} from './lib/playback-preferences.js'
  import {directionalControl,focusableControls,isTVBrowser,playerKey} from './lib/player-navigation.js'
  import CompatibilityControls from './lib/components/CompatibilityControls.svelte'
@@ -402,7 +402,7 @@
    audioInfo=info
    const video=playerVideo
    const desiredAudio=savedAudio??preferredAudio
-   const needsAudioSwitch=desiredAudio?.index!==audioOptions[0]?.index&&getNativeAudioTracks(video)?.length!==audioOptions.length
+   const needsAudioSwitch=needsExplicitAudioSelection(audioOptions,savedAudio,getNativeAudioTracks(video)?.length)
    if((info.needsCompatibility||needsAudioSwitch)&&supportsCompatibleStream&&!mkvStatus&&!activeCompatibleStream){
     startCompatibleStream(undefined,!video||video.readyState<2||!video.paused,desiredAudio?.index)
    }

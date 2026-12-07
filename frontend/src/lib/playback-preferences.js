@@ -32,6 +32,14 @@ export function findSavedAudio(tracks,saved){
  return matches.find(track=>track.index===saved.index)??(matches.length===1?matches[0]:undefined)
 }
 
+/** @param {{index:number,default:boolean}[]} tracks @param {AudioPreference|undefined} saved @param {number} [nativeCount] */
+export function needsExplicitAudioSelection(tracks,saved,nativeCount){
+ if(tracks.length<2||nativeCount===tracks.length)return false
+ // Without a selectable native track list, pin the saved track even when it
+ // is first. The browser may prefer a different track marked as default.
+ return !!saved||(tracks.find(track=>track.default)??tracks[0]).index!==tracks[0].index
+}
+
 /** @param {CaptionPreference[]} tracks @param {CaptionPreference|null} [saved] */
 export function findSavedCaption(tracks,saved){
  if(!saved)return -1

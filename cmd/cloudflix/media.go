@@ -23,6 +23,8 @@ func mediaKind(name string) (contentType string, subtitle bool) {
  switch strings.ToLower(filepath.Ext(name)) {
  case ".mp4":
   return "video/mp4", false
+ case ".mkv":
+  return "video/x-matroska", false
  case ".srt",".vtt":
   return "text/vtt; charset=utf-8", true
  default:

@@ -8,7 +8,7 @@ const footer=component.slice(component.indexOf(' {#if selected}'))
 test('movie click opens integrated MP4 theater with fullscreen and captions',()=>{
  assert.match(component,/onclick=\{\(\)=>openMovie\(movie\)\}/)
  assert.match(footer,/<video[\s\S]*?controls[\s\S]*?autoplay[\s\S]*?playsinline/)
- assert.match(footer,/type="video\/mp4"/)
+ assert.match(footer,/src=\{playbackVideoURL\}/)
  assert.match(footer,/<track kind="subtitles"/)
  assert.match(footer,/src=\{sub\.src\}/)
  assert.match(component,/mediaURL\(selected\.hash,s\.path\)/)
@@ -77,12 +77,15 @@ test('subtitle dropdown defaults to None and offers every track',()=>{
  assert.match(footer,/onload=\{syncSubtitleTracks\}/)
 })
 
-test('MKV playback prepares a browser-compatible source and makes embedded CC tracks available',()=>{
+test('MKV playback uses the verified original and conversion is opt-in',()=>{
  assert.ok(component.includes("const endpoint='playback/'+encodeURIComponent(attempt.hash)"))
  assert.ok(component.includes("call(endpoint+'/prepare','POST',{path:attempt.path},signal)"))
  assert.match(component,/class="cinema-player-preparing"/)
  assert.match(component,/selectedIsMKV/)
  assert.match(component,/playbackVideoURL/)
+ assert.match(component,/mediaURL\(selected\.hash,selectedPlayback\.video\.path\)/)
+ assert.doesNotMatch(component.slice(component.indexOf(' const openMovie='),component.indexOf(' const closeMovie=')),/prepareMKV/)
+ assert.match(footer,/onclick=\{\(\)=>selected&&prepareMKV\(selected\)\}>Convert to MP4/)
  assert.match(component,/mkvPlaybackPoll=setInterval/)
  assert.match(footer,/\{#each playbackTracks as sub,i \(sub\.path\)\}/)
 })

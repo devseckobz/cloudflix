@@ -64,12 +64,12 @@ func TestSRTRenderedAsWebVTT(t *testing.T){
 
 func TestMediaRejectsOtherTorrentFilesAndTraversal(t *testing.T){
  dir:=t.TempDir()
- for name,text:=range map[string]string{"unwanted.exe":"MZ","movie.mkv":"mkv","movie.mp4":"mp4"}{
+ for name,text:=range map[string]string{"unwanted.exe":"MZ","movie.mp4":"mp4"}{
   if err:=os.WriteFile(filepath.Join(dir,name),[]byte(text),0600);err!=nil{t.Fatal(err)}
  }
  root,err:=os.OpenRoot(dir);if err!=nil{t.Fatal(err)}
  defer root.Close()
- for _,path:=range []string{"unwanted.exe","movie.mkv","../movie.mp4"}{
+ for _,path:=range []string{"unwanted.exe","../movie.mp4"}{
   recorder:=httptest.NewRecorder()
   serveMediaFile(recorder,httptest.NewRequest("GET","/",nil),root,path)
   if recorder.Code<400{t.Errorf("%q must be rejected, received %d",path,recorder.Code)}

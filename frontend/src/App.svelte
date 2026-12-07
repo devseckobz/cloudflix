@@ -59,6 +59,8 @@
  let fileInspectionPolling=false
  let playerVideo = $state<HTMLVideoElement|null>(null)
  let playbackError = $state('')
+ let mkvStreamAttempt = $state(0)
+ const supportsMKVStream = typeof navigator!=='undefined'&&/(?:Chrome|Chromium)\//i.test(navigator.userAgent)&&!/(?:iPhone|iPad|iPod)/i.test(navigator.userAgent)
  let mkvStatus = $state<MKVStatus|null>(null)
  type MKVAttempt = {hash:string,path:string,pending:boolean,restarted:boolean}
  let mkvAttempt:MKVAttempt|null=null
@@ -141,7 +143,12 @@
  const queueItems = $derived(movies.filter(m=>queueFilter==='all'||(queueFilter==='active'&&m.status!=='completed'&&m.status!=='rejected')||(queueFilter==='completed'&&m.status==='completed')))
  const selectedPlayback = $derived(selected?findPlayback(selected.files):{video:null,subtitles:[]})
  const selectedIsMKV = $derived(Boolean(selectedPlayback.video?.path.toLowerCase().endsWith('.mkv')))
- const playbackVideoURL = $derived(selectedIsMKV?mkvStatus?.videoURL:null)
+ const playbackVideoURL = $derived(selected&&selectedPlayback.video
+   ?(selectedIsMKV&&mkvStreamAttempt
+     ?'/api/playback/'+encodeURIComponent(selected.hash)+'/stream?path='+encodeURIComponent(selectedPlayback.video.path)+'&attempt='+mkvStreamAttempt
+     :(selectedIsMKV&&mkvStatus?.videoURL)||mediaURL(selected.hash,selectedPlayback.video.path))
+   :'')
+ const showVideo = $derived(!selectedIsMKV||!mkvStatus||mkvStatus.state==='ready')
  const playbackTracks = $derived([
    ...selectedPlayback.subtitles.map(s=>({path:s.path,label:s.label,language:s.language,src:selected?mediaURL(selected.hash,s.path):''})),
    ...(selectedIsMKV&&mkvStatus?.state==='ready'
@@ -262,9 +269,28 @@
  }
  const handleMetadata=()=>{
   syncSubtitleTracks()
+  playbackError=''
   void applyResumeSeek()
  }
  const handlePause=()=>{if(!closingTheater)saveProgressNow()}
+ const handlePlaybackError=(event:Event)=>{
+  if(event.currentTarget!==playerVideo)return
+  playbackError=selectedIsMKV&&mkvStreamAttempt
+    ?'The compatibility stream could not play. Try again, download the file, or convert it to MP4.'
+    :selectedIsMKV&&!mkvStatus
+      ?'This browser could not play the original MKV.'
+      :'Your browser could not play this video.'
+ }
+ const startMKVStream=()=>{
+  playbackError=''
+  mkvStreamAttempt++
+ }
+ const releaseVideo=(node:HTMLVideoElement)=>({
+  destroy(){
+   node.removeAttribute('src')
+   node.load()
+  }
+ })
  const loadResume=async()=>{
   try{
    const data=await call('session')
@@ -309,6 +335,12 @@
  const prepareMKV=(movie:Movie)=>{
    const file=findPlayback(movie.files).video
    if(!file||!file.path.toLowerCase().endsWith('.mkv'))return
+   if(playerVideo&&playerVideo.currentTime>0){
+     resumeTarget={hash:movie.hash,position:playerVideo.currentTime}
+     resumeSeekPending=true
+   }
+   playbackError=''
+   mkvStreamAttempt=0
    const attempt={hash:movie.hash,path:file.path,pending:false,restarted:false}
    mkvAttempt=attempt
    mkvStatus={state:'queued',message:'Preparing MKV playback…'}
@@ -316,6 +348,7 @@
  }
  const openMovie=(movie:Movie,resume?:ResumeState|null)=>{
    playbackError=''
+   mkvStreamAttempt=0
    playerVideo=null
    selectedSubtitle=-1
    ccEnabled=false
@@ -327,9 +360,6 @@
    selected=movie
    if(movie.status==='completed'){
      startWatchingTimer()
-     if(findPlayback(movie.files).video?.path.toLowerCase().endsWith('.mkv')){
-       void prepareMKV(movie)
-     }
    }
  }
  const closeMovie=()=>{
@@ -350,6 +380,7 @@
    selectedSubtitle=-1
    ccEnabled=false
    playbackError=''
+   mkvStreamAttempt=0
    resumeTarget=null
    resumeSeekPending=false
  }
@@ -536,11 +567,7 @@
        resumeSeekPending=true
      }
      if(current!==selected)selected=current
-     if(current?.status==='completed'){
-       if(becameComplete)startWatchingTimer()
-       const path=selectedPlayback.video?.path
-       if(path?.toLowerCase().endsWith('.mkv')&&mkvAttempt?.path!==path)prepareMKV(current)
-     }
+     if(current?.status==='completed'&&becameComplete)startWatchingTimer()
      // A movie removed mid-playback unmounts the theater; stop tracking it.
      if(!selected)stopWatchingTimer()
    }
@@ -1125,7 +1152,7 @@
             <div class="queue-file-info">
              {#if m.year}<span class="movie-library-tags"><span class="movie-year-badge">{m.year}</span>{#if m.genre}<span class="movie-genre-badge">{m.genre}</span>{/if}</span>{/if}
              <span>{formatBytes(m.completed)} / {formatBytes(m.size)}</span>
-             {#if m.status==='completed'}<span class="queue-ready"><CheckCircle2 size={12}/> {m.converted||!findPlayback(m.files).video?.path.toLowerCase().endsWith('.mkv')?'Ready to watch':'Download complete'}</span>{/if}
+             {#if m.status==='completed'}<span class="queue-ready"><CheckCircle2 size={12}/> Ready to watch</span>{/if}
             </div>
             {#if m.status==='downloading'||m.status==='paused'}
              <div class="queue-progress">
@@ -1292,23 +1319,25 @@
      <Button variant="ghost" size="icon" class="cinema-player-close" onclick={closeMovie} aria-label="Close player" title="Close"><X size={18}/></Button>
     </header>
     {#if selected.status==='completed' && selectedPlayback.video}
-     {#if !selectedIsMKV || mkvStatus?.state==='ready'}
+     {#if showVideo}
      <div class="cinema-video-frame">
-      {#key selected.hash+selectedPlayback.video.path+(playbackVideoURL||'')}
+      {#key playbackVideoURL}
+       <!-- svelte-ignore a11y_media_has_caption (Movie subtitles are attached when supplied by the download or conversion.) -->
        <video
         bind:this={playerVideo}
+        use:releaseVideo
         class="cinema-video"
         controls
         autoplay
         playsinline
         preload="metadata"
+        src={playbackVideoURL}
         onloadedmetadata={handleMetadata}
         onpause={handlePause}
         poster={selected.backdrop?backdrop(selected.backdrop):selected.poster?poster(selected.poster):undefined}
-        onerror={()=>playbackError='Your browser cannot decode this video. Check that FFmpeg has prepared a compatible MP4.'}
+        onerror={handlePlaybackError}
         aria-label={'Playback of '+selected.title}
        >
-        <source src={selectedIsMKV?(playbackVideoURL||''):mediaURL(selected.hash,selectedPlayback.video.path)} type="video/mp4"/>
         {#each playbackTracks as sub,i (sub.path)}
          <track kind="subtitles" src={sub.src} srclang={sub.language} label={sub.label} onload={syncSubtitleTracks}/>
         {/each}
@@ -1316,17 +1345,35 @@
        </video>
       {/key}
      </div>
+     {:else}
+     <div class="cinema-player-preparing" role="status">
+      {#if mkvStatus?.state==='error'}
+       <AlertCircle size={30}/>
+       <h3>Unable to convert MKV</h3>
+       <p>{mkvStatus.message||'Playback preparation failed.'}</p>
+       <Button variant="outline" size="sm" onclick={()=>selected&&prepareMKV(selected)}>Try again</Button>
+      {:else}
+       <Spinner class="size-7"/>
+       <h3>Converting MKV to MP4</h3>
+       <p>{mkvStatus?.message}</p>
+      {/if}
+     </div>
+     {/if}
      {#if playbackError}<p class="player-error" role="alert"><AlertCircle size={15}/>{playbackError}</p>{/if}
      <div class="cinema-player-toolbar">
       <div class="cinema-player-hint">
-       <span>{formatBytes(selectedPlayback.video.size)}</span>
-       {#if playbackTracks.length}
+       {#if selectedIsMKV&&mkvStreamAttempt}
+        <span>Compatibility stream · Limited seeking</span>
+       {:else}
+        <span>{formatBytes(selectedPlayback.video.size)}</span>
+       {/if}
+       {#if showVideo&&playbackTracks.length}
         <span class="player-toolbar-sep" aria-hidden="true">·</span>
         <span>{playbackTracks.length} {playbackTracks.length===1?'subtitle':'subtitles'} available</span>
        {/if}
       </div>
       <div class="cinema-player-actions">
-       {#if playbackTracks.length}
+       {#if showVideo&&playbackTracks.length}
         <Select.Root
          type="single"
          value={selectedSubtitle>=0?String(selectedSubtitle):'none'}
@@ -1346,6 +1393,12 @@
          </Select.Content>
         </Select.Root>
        {/if}
+       {#if selectedIsMKV&&!mkvStatus}
+        {#if supportsMKVStream&&playbackError}
+         <Button variant="outline" size="sm" class="cinema-convert-button" onclick={startMKVStream}>{mkvStreamAttempt?'Retry stream':'Play compatible stream'}</Button>
+        {/if}
+        <Button variant="outline" size="sm" class="cinema-convert-button" onclick={()=>selected&&prepareMKV(selected)}>Convert to MP4</Button>
+       {/if}
        <Tooltip.Root>
         <Tooltip.Trigger>
          {#snippet child({ props })}
@@ -1354,6 +1407,7 @@
         </Tooltip.Trigger>
         <Tooltip.Content>Save the original file to this device</Tooltip.Content>
        </Tooltip.Root>
+       {#if showVideo}
        <Tooltip.Root>
         <Tooltip.Trigger>
          {#snippet child({ props })}
@@ -1362,23 +1416,9 @@
         </Tooltip.Trigger>
         <Tooltip.Content>Enter fullscreen</Tooltip.Content>
        </Tooltip.Root>
-      </div>
-     </div>
-     {:else}
-      <div class="cinema-player-preparing" role="status">
-       {#if mkvStatus?.state==='error'}
-        <AlertCircle size={30}/>
-        <h3>Unable to prepare MKV</h3>
-        <p>{mkvStatus.message||'Playback preparation failed.'}</p>
-        <Button variant="outline" size="sm" onclick={()=>selected&&prepareMKV(selected)}>Try again</Button>
-       {:else}
-        <Spinner class="size-7"/>
-        <h3>Preparing MKV for playback</h3>
-        <p>{mkvStatus?.message||'This movie needs conversion to a browser-compatible format.'}</p>
-        <span>Embedded text subtitles will be available in CC when ready.</span>
        {/if}
       </div>
-     {/if}
+     </div>
     {:else}
      <div class="cinema-player-unavailable">
       <MonitorPlay size={34} strokeWidth={1.2}/>

@@ -9,7 +9,6 @@ import (
  "encoding/json"
  "errors"
  "io"
- "log"
  "math"
  "net/http"
  "net/url"
@@ -411,9 +410,7 @@ func (a *application) mkvStatus(w http.ResponseWriter,r *http.Request){
  w.Header().Set("Cache-Control","no-store")
  respond(w,http.StatusOK,status)
 }
-// startPrepare validates a source and queues its conversion, returning the
-// status to report. It is shared by the HTTP handler and the background
-// prewarm that runs when a download completes.
+// startPrepare validates a source and queues a requested MP4 conversion.
 func (a *application) startPrepare(hash,path,userAgent string)(mkvResult,error){
  source,err:=a.validatedMKVSource(hash,path)
  if err!=nil{
@@ -482,17 +479,6 @@ func (a *application) startPrepare(hash,path,userAgent string)(mkvResult,error){
  return mkvResult{State:"queued",Message:"Waiting to prepare your MKV for browser playback",Subtitles:[]mkvCaption{}},nil
 }
 
-// prepareInBackground is the engine's completion hook: it converts a finished
-// MKV without waiting for anyone to click Watch, so the movie is playable as
-// soon as the download ends. Failures are deliberately silent — a movie that
-// cannot be prepared will still report its state when the user opens it.
-func (a *application) prepareInBackground(hash,path string){
- // Production prepares the same permanent MP4 for every browser.
- if _,err:=a.startPrepare(hash,path,prewarmClient);err!=nil{
-  log.Printf("Playback prewarm skipped for %s: %v",hash,err)
- }
-}
-
 func (a *application) mkvPrepare(w http.ResponseWriter,r *http.Request){
  var request struct {Path string `json:"path"`}
  if !readJSON(w,r,&request){return}
@@ -552,6 +538,20 @@ func commandFromMKV(ctx context.Context,exe string,source *os.File,args ...strin
  cmd.Stdout=&output
  err=cmd.Run()
  return output.data.Bytes(),err
+}
+
+func probeMKV(ctx context.Context,ffprobe string,source *os.File)(ffProbe,error){
+ var parsed ffProbe
+ raw,err:=commandFromMKV(ctx,ffprobe,source,
+  "-v","error","-show_entries","stream=index,codec_type,codec_name,pix_fmt,width,height:stream_tags=language,title:format=duration",
+  "-of","json","-i","/proc/self/fd/3")
+ if err!=nil{return parsed,errors.New("Unable to read the MKV container. Check the file's format.")}
+ if json.Unmarshal(raw,&parsed)!=nil{return parsed,errors.New("The MKV stream information is invalid.")}
+ return parsed,nil
+}
+
+func (stream ffStream) browserH264()bool{
+ return strings.EqualFold(stream.CodecName,"h264") && strings.EqualFold(stream.PixelFormat,"yuv420p")
 }
 
 func (a *application) convertMKVVideo(ctx context.Context,ffmpeg string,source *os.File,job *mkvJob,duration string,args ...string)error{
@@ -663,16 +663,9 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
   }
   limit=int64(min(uint64(limit),min(storage.Available,free)-(8<<20)))
  }
- probeBytes,err:=commandFromMKV(ctx,ffprobe,source,
-  "-v","error","-show_entries","stream=index,codec_type,codec_name,pix_fmt,width,height:stream_tags=language,title:format=duration",
-  "-of","json","-i","/proc/self/fd/3")
+ parsed,err:=probeMKV(ctx,ffprobe,source)
  if err!=nil{
-  a.updateMKVJob(job,"error","Unable to read the MKV container. Check the file's format.")
-  return
- }
- var parsed ffProbe
- if json.Unmarshal(probeBytes,&parsed)!=nil{
-  a.updateMKVJob(job,"error","The MKV stream information is invalid.")
+  a.updateMKVJob(job,"error",err.Error())
   return
  }
  // Fixed arguments only; users cannot inject shell commands or paths.
@@ -689,7 +682,7 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
   if stream.CodecType=="video" && !sawVideo{
    sawVideo=true
    sourceHeight=stream.Height
-   copyVideo=strings.EqualFold(stream.CodecName,"h264") && strings.EqualFold(stream.PixelFormat,"yuv420p")
+   copyVideo=stream.browserH264()
    mappedStreams=append(mappedStreams,stream.Index)
   }else if stream.CodecType=="audio" && !sawAudio{
    sawAudio=true

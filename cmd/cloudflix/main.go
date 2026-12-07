@@ -90,9 +90,6 @@ func main() {
  if err!=nil{log.Fatal(err)}
  defer a.engine.close()
  a.engine.playback=a.playback
- // Prepare finished MKVs ahead of time so Watch plays immediately instead of
- // waiting for a feature-length transcode to start on click.
- a.engine.prewarm=a.prepareInBackground
  ctx,cancel:=context.WithCancel(context.Background());defer cancel()
  go a.engine.run(ctx)
  mux:=http.NewServeMux()
@@ -116,6 +113,7 @@ func main() {
  mux.HandleFunc("GET /api/media/{hash}",a.require(a.streamMedia))
  mux.HandleFunc("POST /api/playback/{hash}/prepare",a.require(a.mkvPrepare))
  mux.HandleFunc("GET /api/playback/{hash}/status",a.require(a.mkvStatus))
+ mux.HandleFunc("GET /api/playback/{hash}/stream",a.require(a.streamCompatibleMKV))
  mux.HandleFunc("GET /api/playback/{hash}/video",a.require(func(w http.ResponseWriter,r *http.Request){a.serveMKVCache(w,r,false)}))
  mux.HandleFunc("GET /api/playback/{hash}/subtitle",a.require(func(w http.ResponseWriter,r *http.Request){a.serveMKVCache(w,r,true)}))
  mux.HandleFunc("GET /api/torrents/{hash}/files",a.require(a.torrentFiles))

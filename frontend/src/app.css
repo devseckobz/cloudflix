@@ -1664,6 +1664,7 @@
 /* The Download and Fullscreen buttons are shadcn Button components, whose
    own size classes would otherwise win: pin them to the same tokens. */
 .cinema-player-actions .cinema-download-button,
+.cinema-player-actions .cinema-convert-button,
 .cinema-player-actions .cinema-fullscreen-button {
   flex: 0 0 auto;
   height: var(--toolbar-control-height);

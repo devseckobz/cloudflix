@@ -3,18 +3,85 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  schedule:
+    - cron: '13,43 * * * *'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'New release tag (for example v0.1.60)'
+        description: 'New release tag (for example v0.1.61)'
         required: true
 permissions:
-  contents: write
+  contents: read
 concurrency:
-  group: cloudflix-release-${{ github.ref }}
-  cancel-in-progress: true
+  group: cloudflix-release
+  queue: max
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - name: Choose release version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == "workflow_dispatch" ]];then
+            TAG="$INPUT_TAG"
+          elif [[ "$REF_TYPE" == "tag" ]];then
+            TAG="$REF_NAME"
+          else
+            TAG="v0.1.61"
+          fi
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][a-zA-Z0-9.]+)?$ ]]
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          status=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' \
+            --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+          case "$status" in
+            200)
+              echo "Release $TAG already exists"
+              echo 'publish=false' >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+            404) ;;
+            *)
+              echo "::error::GitHub returned HTTP $status while checking release $TAG"
+              exit 1
+              ;;
+          esac
+
+          # Catch up after missed events and runner startup failures. A failed
+          # build or publish job requires a fix or an explicit rerun.
+          if [[ "$EVENT" == "schedule" ]];then
+            failed_runs=$(gh api --paginate --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs" \
+              -f "head_sha=$GITHUB_SHA" -f status=failure \
+              --jq '.workflow_runs[] | select(.event == "push" or .event == "schedule") | .id')
+            for run in $failed_runs; do
+              failed_jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
+                --jq '.jobs[] | select(.conclusion == "failure" and (.name == "media-tools" or .name == "release")) | .name')
+              if [[ -n "$failed_jobs" ]];then
+                echo "Release $TAG requires a fix or rerun after build or publish failure in run $run"
+                echo 'publish=false' >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done
+          fi
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
   media-tools:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -33,8 +100,12 @@ jobs:
           path: tmp/media-artifact/
           retention-days: 7
   release:
-    needs: media-tools
+    needs: [plan, media-tools]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,50 +114,23 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: '1.27.3'
-      - name: Choose release version
-        env:
-          EVENT: ${{ github.event_name }}
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_TAG: ${{ inputs.tag }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT" == "workflow_dispatch" ]];then
-            TAG="$INPUT_TAG"
-          elif [[ "$REF_TYPE" == "tag" ]];then
-            TAG="$REF_NAME"
-          else
-            TAG="v0.1.60"
-          fi
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][a-zA-Z0-9.]+)?$ ]]
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
-          if gh release view "$TAG" >/dev/null 2>&1;then
-            echo "ALREADY_RELEASED=true" >> "$GITHUB_ENV"
-            echo "Release $TAG already exists; nothing to publish"
-          fi
       - name: Install frontend packages
-        if: env.ALREADY_RELEASED != 'true'
         run: npm ci --prefix frontend
       - name: Check and build Svelte UI
-        if: env.ALREADY_RELEASED != 'true'
         run: |
           npm run check --prefix frontend
           npm test --prefix frontend
           npm run build --prefix frontend
       - name: Test Go application
-        if: env.ALREADY_RELEASED != 'true'
         run: |
           go mod tidy
           go test ./...
           go vet ./...
       - uses: actions/download-artifact@v4
-        if: env.ALREADY_RELEASED != 'true'
         with:
           name: media-amd64
           path: tmp/media-amd64
       - name: Build Linux amd64 binary with embedded media tools
-        if: env.ALREADY_RELEASED != 'true'
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -100,7 +144,6 @@ jobs:
           cat tmp/media-amd64/payload/{VERSIONS.txt,FFmpeg-COPYING.txt,x264-COPYING.txt,musl-COPYRIGHT.txt} > dist/cloudflix-media-notices.txt
           rm cloudflix
       - name: Publish GitHub release
-        if: env.ALREADY_RELEASED != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Cloudflix $TAG" --generate-notes

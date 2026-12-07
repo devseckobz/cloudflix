@@ -218,9 +218,12 @@ func (a *application) outputKey(hash,path,userAgent string)string{
  if a.permanentPlayback(){return mkvKey(hash,path)}
  return playbackKey(hash,path,userAgent)
 }
+func validMKVPath(hash,path string)bool{
+ return mediaHashPattern.MatchString(hash) && len(path)<=4096 && allowedMediaPath(path) && strings.EqualFold(filepath.Ext(path),".mkv")
+}
+
 func (a *application) validatedMKVSource(hash,path string)(*os.File,error){
- if !mediaHashPattern.MatchString(hash) || !allowedMediaPath(path) ||
-  !strings.EqualFold(filepath.Ext(path),".mkv") || len(path)>4096{
+ if !validMKVPath(hash,path){
   return nil,errors.New("invalid MKV request")
  }
  e:=a.engine
@@ -351,33 +354,72 @@ func (a *application) mkvStatusFor(hash,path,userAgent string)mkvResult{
    }
   }
  }else{tracks=readyLayout(dir,key,clientNeedsFaststart(userAgent))}
- if tracks!=nil{
-  result.State="ready"
-  result.Message=""
-  result.VideoURL="/api/playback/"+hash+"/video?path="+url.QueryEscape(path)
-  for _,track:=range tracks{
-   result.Subtitles=append(result.Subtitles,mkvCaption{
-    Index:track.Index,Language:track.Language,Label:track.Label,
-    URL:"/api/playback/"+hash+"/subtitle?path="+url.QueryEscape(path)+"&index="+strconv.Itoa(track.Index),
-   })
-  }
-  return result
+ if tracks!=nil{return readyMKVStatus(hash,path,tracks)}
+ return result
+}
+
+func readyMKVStatus(hash,path string,tracks []mkvTrack)mkvResult{
+ base:="/api/playback/"+hash
+ query:="?path="+url.QueryEscape(path)
+ result:=mkvResult{State:"ready",VideoURL:base+"/video"+query,Subtitles:make([]mkvCaption,0,len(tracks))}
+ for _,track:=range tracks{
+  result.Subtitles=append(result.Subtitles,mkvCaption{
+   Index:track.Index,Language:track.Language,Label:track.Label,
+   URL:base+"/subtitle"+query+"&index="+strconv.Itoa(track.Index),
+  })
  }
  return result
 }
+
+// Playback URLs can outlive the MKV once its verified output joins the library.
+// The catalog's stored MP4 name proves this torrent owns that conversion.
+func (a *application) publishedMKVLocked(hash,path string)(mkvResult,bool){
+ item:=a.engine.entries[hash]
+ if item==nil || item.library==nil{return mkvResult{},false}
+ key:=mkvKey(hash,path)
+ for _,file:=range item.library.Files{
+  if file.Stored!=key+".mp4"{continue}
+  prepared,ok:=readPreparedLibrary(a.engine.libraryDir,key)
+  if !ok || prepared.Source.Path!=path || !prepared.hasOutputs(a.engine.libraryDir,key){break}
+  return readyMKVStatus(hash,path,prepared.Tracks),true
+ }
+ return mkvResult{},false
+}
+
+func (a *application) publishedMKVStatus(hash,path string)(mkvResult,bool){
+ if !a.permanentPlayback() || !validMKVPath(hash,path){return mkvResult{},false}
+ a.engine.mu.Lock()
+ defer a.engine.mu.Unlock()
+ return a.publishedMKVLocked(hash,path)
+}
+
+func (a *application) authorizedMKVStatus(hash,path,userAgent string)(mkvResult,error){
+ var status mkvResult
+ source,err:=a.validatedMKVSource(hash,path)
+ if err==nil{
+  source.Close()
+  status=a.mkvStatusFor(hash,path,userAgent)
+  if status.State=="ready"{return status,nil}
+ }
+ if published,ok:=a.publishedMKVStatus(hash,path);ok{return published,nil}
+ return status,err
+}
+
 func (a *application) mkvStatus(w http.ResponseWriter,r *http.Request){
- file,err:=a.validatedMKVSource(r.PathValue("hash"),r.URL.Query().Get("path"))
+ status,err:=a.authorizedMKVStatus(r.PathValue("hash"),r.URL.Query().Get("path"),r.UserAgent())
  if err!=nil{fail(w,http.StatusNotFound,err.Error());return}
- file.Close()
  w.Header().Set("Cache-Control","no-store")
- respond(w,http.StatusOK,a.mkvStatusFor(r.PathValue("hash"),r.URL.Query().Get("path"),r.UserAgent()))
+ respond(w,http.StatusOK,status)
 }
 // startPrepare validates a source and queues its conversion, returning the
 // status to report. It is shared by the HTTP handler and the background
 // prewarm that runs when a download completes.
 func (a *application) startPrepare(hash,path,userAgent string)(mkvResult,error){
  source,err:=a.validatedMKVSource(hash,path)
- if err!=nil{return mkvResult{},err}
+ if err!=nil{
+  if status,ok:=a.publishedMKVStatus(hash,path);ok{return status,nil}
+  return mkvResult{},err
+ }
  if status:=a.mkvStatusFor(hash,path,userAgent);status.State=="ready"{
   source.Close()
   return status,nil
@@ -400,6 +442,10 @@ func (a *application) startPrepare(hash,path,userAgent string)(mkvResult,error){
   e:=a.engine
   e.mu.Lock()
   defer e.mu.Unlock()
+  if status,ok:=a.publishedMKVLocked(hash,path);ok{
+   source.Close()
+   return status,nil
+  }
   if status:=a.mkvStatusFor(hash,path,userAgent);status.State=="ready"{
    source.Close()
    return status,nil
@@ -637,15 +683,20 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
  sawVideo:=false
  sawAudio:=false
  sourceHeight:=0
+ var mappedStreams []int
+ omittedTimedStreams:=false
  for _,stream:=range parsed.Streams{
   if stream.CodecType=="video" && !sawVideo{
    sawVideo=true
    sourceHeight=stream.Height
    copyVideo=strings.EqualFold(stream.CodecName,"h264") && strings.EqualFold(stream.PixelFormat,"yuv420p")
-  }
-  if stream.CodecType=="audio" && !sawAudio{
+   mappedStreams=append(mappedStreams,stream.Index)
+  }else if stream.CodecType=="audio" && !sawAudio{
    sawAudio=true
    copyAudio=strings.EqualFold(stream.CodecName,"aac")
+   mappedStreams=append(mappedStreams,stream.Index)
+  }else if stream.CodecType=="audio" || stream.CodecType=="video" || stream.CodecType=="subtitle"{
+   omittedTimedStreams=true
   }
  }
  if !sawVideo{
@@ -683,7 +734,8 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
  }
  if permanent{
   a.updateMKVJob(job,"processing","Verifying the converted MP4…")
-  if !verifyLibraryMP4(ctx,ffprobe,temporary,parsed.Format.Duration,source,copyVideo){
+  if !omittedTimedStreams{mappedStreams=nil}
+  if !verifyLibraryMP4(ctx,ffprobe,temporary,parsed.Format.Duration,source,copyVideo,mappedStreams...){
    a.updateMKVJob(job,"error","Converted MP4 failed verification. The original MKV was kept.")
    return
   }
@@ -801,10 +853,8 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
 func (a *application) serveMKVCache(w http.ResponseWriter,r *http.Request,subtitle bool){
  hash:=r.PathValue("hash")
  path:=r.URL.Query().Get("path")
- source,err:=a.validatedMKVSource(hash,path)
+ status,err:=a.authorizedMKVStatus(hash,path,r.UserAgent())
  if err!=nil{fail(w,http.StatusNotFound,"movie is unavailable");return}
- source.Close()
- status:=a.mkvStatusFor(hash,path,r.UserAgent())
  if status.State!="ready"{fail(w,http.StatusNotFound,"movie is still being prepared");return}
  key:=a.outputKey(hash,path,r.UserAgent())
  filename:=key+".mp4"

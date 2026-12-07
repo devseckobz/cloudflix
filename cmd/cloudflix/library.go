@@ -99,15 +99,81 @@ func syncLibraryFile(path string)error{
  return file.Sync()
 }
 
-func verifyLibraryMP4(ctx context.Context,ffprobe,path,sourceDuration string,source *os.File,copyVideo bool)bool{
+func verifyLibraryMP4(ctx context.Context,ffprobe,path,sourceDuration string,source *os.File,copyVideo bool,mappedStreams ...int)bool{
  original,err:=strconv.ParseFloat(sourceDuration,64)
  if err!=nil || original<=0 || math.IsInf(original,0) || math.IsNaN(original){return false}
  file,err:=os.Open(path)
  if err!=nil{return false}
  defer file.Close()
  if fragmented,known:=mp4Layout(file);!known || fragmented{return false}
+ if len(mappedStreams)>0{
+  raw,err:=commandFromMKV(ctx,ffprobe,file,"-v","error","-show_entries","format=duration","-of","csv=p=0","-i","/proc/self/fd/3")
+  actual,parseErr:=strconv.ParseFloat(strings.TrimSpace(string(raw)),64)
+  if err!=nil || parseErr!=nil{return false}
+  if !sameLibraryDuration(original,actual){
+   // The container may measure through the end of an alternate audio or
+   // subtitle track. Verify against timestamps of the streams we actually mux.
+   original,err=mappedMKVDuration(ctx,ffprobe,source,mappedStreams)
+   if err!=nil || !sameLibraryDuration(original,actual){return false}
+  }
+ }
  if copyVideo && verifyCopiedLibraryVideo(ctx,ffprobe,source,file,original){return true}
  return verifyLibraryFrames(ctx,ffprobe,file,original,true)
+}
+
+func sameLibraryDuration(expected,actual float64)bool{
+ return math.Abs(expected-actual)<=max(0.2,min(2,expected*0.05))
+}
+
+func mappedMKVDuration(ctx context.Context,ffprobe string,source *os.File,streams []int)(float64,error){
+ cmd,err:=mkvCommand(ctx,ffprobe,source,"-v","error","-show_packets","-show_format",
+  "-show_entries","packet=stream_index,pts_time,duration_time:format=start_time","-of","compact","-i","/proc/self/fd/3")
+ if err!=nil{return 0,err}
+ var diagnostic boundedCommandOutput
+ cmd.Stderr=&diagnostic
+ pipe,err:=cmd.StdoutPipe()
+ if err!=nil{return 0,err}
+ if err:=cmd.Start();err!=nil{pipe.Close();return 0,err}
+ scanner:=bufio.NewScanner(pipe)
+ selected:=make(map[int]bool,len(streams))
+ for _,index:=range streams{selected[index]=false}
+ start,end:=math.NaN(),math.Inf(-1)
+ for scanner.Scan(){
+  kind,fields,_:=strings.Cut(scanner.Text(),"|")
+  if kind=="format"{
+   field,_,_:=strings.Cut(fields,"|")
+   raw,ok:=strings.CutPrefix(field,"start_time=")
+   if value,err:=strconv.ParseFloat(raw,64);ok && err==nil{start=value}
+   continue
+  }
+  if kind!="packet"{continue}
+  index:=-1
+  pts,duration:=math.NaN(),0.0
+  for field:=range strings.SplitSeq(fields,"|"){
+   name,raw,_:=strings.Cut(field,"=")
+   switch name{
+   case "stream_index":
+    if value,err:=strconv.Atoi(raw);err==nil{index=value}
+   case "pts_time":
+    if value,err:=strconv.ParseFloat(raw,64);err==nil{pts=value}
+   case "duration_time":
+    if value,err:=strconv.ParseFloat(raw,64);err==nil && value>0{duration=value}
+   }
+  }
+  if _,ok:=selected[index];ok && !math.IsNaN(pts){
+   selected[index]=true
+   end=max(end,pts+duration)
+  }
+ }
+ scanErr:=scanner.Err()
+ if scanErr!=nil{pipe.Close()}
+ if err:=cmd.Wait();err!=nil{return 0,err}
+ if scanErr!=nil{return 0,scanErr}
+ for _,found:=range selected{
+  if !found{return 0,fmt.Errorf("cannot measure selected MKV streams")}
+ }
+ if duration:=end-start;diagnostic.data.Len()==0 && duration>0 && !math.IsInf(duration,0){return duration,nil}
+ return 0,fmt.Errorf("cannot measure selected MKV duration")
 }
 
 // A remux must preserve every coded video packet and its decoder configuration.
@@ -183,7 +249,7 @@ func verifyLibraryFrames(ctx context.Context,ffprobe string,file *os.File,origin
  }
  if json.Unmarshal(output.data.Bytes(),&report)!=nil{return false}
  duration,err:=strconv.ParseFloat(report.Format.Duration,64)
- if err!=nil || !(math.Abs(original-duration)<=max(0.2,min(2,original*0.05))){return false}
+ if err!=nil || !sameLibraryDuration(original,duration){return false}
  video:=false
  for _,stream:=range report.Streams{
   frames,_:=strconv.ParseInt(stream.Frames,10,64)

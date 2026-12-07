@@ -149,14 +149,18 @@
       :[])
  ])
  const statusLabel=(status:string)=>status==='metadata'?'Checking files':status==='completed'?'Completed':status==='downloading'?'Downloading':status==='paused'?'Paused':status==='rejected'?'Rejected':status
- const call = async (path:string,method='GET',data?:object)=>{
+ const call = async (path:string,method='GET',data?:object,signal?:AbortSignal)=>{
    let response:Response
    try{
-     response=await fetch('/api/'+path,{method,credentials:'same-origin',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined})
+     response=await fetch('/api/'+path,{method,credentials:'same-origin',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined,signal})
    }catch{
+     if(signal?.aborted)throw new Error('Cloudflix took too long to respond. Try again.')
      throw new Error('Cloudflix is unreachable. Check that the server is running and reload.')
    }
-   const result=await response.json().catch(()=>({error:''}))
+   const result=await response.json().catch(()=>{
+     if(signal?.aborted)throw new Error('Cloudflix took too long to respond. Try again.')
+     return {error:''}
+   })
    if(!response.ok){
      if(response.status===429)throw new Error(result.error||'Too many attempts. Try again in 15 minutes.')
      if(response.status===403)throw new Error('Login request was rejected by the server. Reload this page and try again.')
@@ -187,21 +191,31 @@
    if(attempt.pending||!isCurrentMKV(attempt))return
    attempt.pending=true
    const endpoint='playback/'+encodeURIComponent(attempt.hash)
+   const request=async(start:boolean)=>{
+     const signal=AbortSignal.timeout(15000)
+     const status:MKVStatus|null=start
+       ?await call(endpoint+'/prepare','POST',{path:attempt.path},signal)
+       :await call(endpoint+'/status?path='+encodeURIComponent(attempt.path),'GET',undefined,signal)
+     if(!status||!['idle','queued','processing','ready','error'].includes(status.state)||(status.state==='ready'&&!status.videoURL)){
+       throw new Error('Cloudflix returned an invalid playback status. Try again.')
+     }
+     return status
+   }
    try{
-     let data:MKVStatus=prepare
-       ?await call(endpoint+'/prepare','POST',{path:attempt.path})
-       :await call(endpoint+'/status?path='+encodeURIComponent(attempt.path))
+     let data=await request(prepare)
      if(!isCurrentMKV(attempt))return
      if(data.state==='idle'&&!attempt.restarted){
        attempt.restarted=true
-       data=await call(endpoint+'/prepare','POST',{path:attempt.path})
+       data=await request(true)
      }
      if(isCurrentMKV(attempt))mkvStatus=data.state==='idle'
        ?{state:'error',message:'Playback preparation stopped. Try again to restart it.'}
        :data
    }catch(e){
-     if(isCurrentMKV(attempt))await refresh()
-     if(isCurrentMKV(attempt))mkvStatus={state:'error',message:(e as Error).message}
+     if(isCurrentMKV(attempt)){
+       mkvStatus={state:'error',message:(e as Error).message}
+       void refresh(AbortSignal.timeout(15000))
+     }
    }finally{attempt.pending=false}
  }
  // ---------------------------------------------------------------- resume state
@@ -539,7 +553,7 @@
    live.onerror=()=>connected=false
  }
  // A failed first load must not leave the skeleton shimmering forever.
- const refresh=async()=>{try{setState(await call('state'))}catch(e){fail(String(e))}finally{stateLoaded=true}}
+ const refresh=async(signal?:AbortSignal)=>{try{setState(await call('state','GET',undefined,signal))}catch(e){fail(String(e))}finally{stateLoaded=true}}
  const checkAuth=async()=>{
    try{
      const state=await call('auth/status')

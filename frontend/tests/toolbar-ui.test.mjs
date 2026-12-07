@@ -32,15 +32,14 @@ test('the subtitle menu stacks above the theater backdrop',()=>{
  assert.ok(z>backdrop,'menu z-index '+z+' must exceed backdrop '+backdrop)
 })
 
-// All three toolbar controls must share one size; they used to be 34px/11.5px
-// against 28px/12.8px, which read as three different button families.
+// Track selectors and toolbar buttons share one control size.
 test('toolbar controls share one size token',()=>{
  // The tokens live in the actions rule that declares them; the first
  // .cinema-player-actions block only handles layout.
  const actions=(stripped.match(/\.cinema-player-actions \{[^}]*--toolbar-control-height:[^}]*\}/)||[])[0]||''
  assert.match(actions,/--toolbar-control-height:/)
  assert.match(actions,/--toolbar-control-font:/)
- const select=rule('.cinema-caption-select')
+ const select=rule(':is(.cinema-caption-select,.cinema-audio-select)')
  assert.match(select,/height: var\(--toolbar-control-height\)/)
  assert.match(select,/font-size: var\(--toolbar-control-font\)/)
  assert.match(stripped,/\.cinema-player-actions \.cinema-download-button,[\s\S]*?height: var\(--toolbar-control-height\)/)

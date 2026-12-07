@@ -1,6 +1,19 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {findPlayback,mediaURL} from '../src/lib/media.js'
+import {audioTrackOptions,findPlayback,mediaURL} from '../src/lib/media.js'
+
+test('audio options distinguish duplicate and untagged tracks',()=>{
+ const options=audioTrackOptions([
+  {index:1,language:'eng',channels:6,channelLayout:'5.1(side)',default:true},
+  {index:3,language:'en',channels:6,channelLayout:'5.1',default:false},
+  {index:4,language:'und',channels:2,default:false},
+  {index:5,language:'ja',title:'Commentary',channels:1,default:false},
+ ])
+ assert.deepEqual(options.map(t=>[t.index,t.label]),[
+  [1,'English · 5.1 · Track 1'],[3,'English · 5.1 · Track 2'],[4,'Track 3 · Stereo'],[5,'Japanese · Commentary · Mono'],
+ ])
+ assert.equal(options.find(t=>t.default)?.index,1)
+})
 
 test('player chooses largest MP4 and detects matching and language subtitles',()=>{
  const result=findPlayback([

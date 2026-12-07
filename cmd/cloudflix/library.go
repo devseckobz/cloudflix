@@ -99,6 +99,14 @@ func syncLibraryFile(path string)error{
  return file.Sync()
 }
 
+func verifyLibraryAudioTrackCount(ctx context.Context,ffprobe,path string,count int)bool{
+ file,err:=os.Open(path)
+ if err!=nil{return false}
+ defer file.Close()
+ parsed,err:=probeVideo(ctx,ffprobe,file)
+ return err==nil && len(parsed.audioStreams())==count
+}
+
 func verifyLibraryMP4(ctx context.Context,ffprobe,path,sourceDuration string,source *os.File,copyVideo bool,mappedStreams ...int)bool{
  original,err:=strconv.ParseFloat(sourceDuration,64)
  if err!=nil || original<=0 || math.IsInf(original,0) || math.IsNaN(original){return false}

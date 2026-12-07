@@ -1,3 +1,22 @@
+const audioLanguageNames=typeof Intl.DisplayNames==='function'?new Intl.DisplayNames(['en'],{type:'language',fallback:'none'}):null
+
+/** @param {{index:number,language?:string,title?:string,channels?:number,channelLayout?:string,default:boolean}[]} tracks */
+export function audioTrackOptions(tracks){
+ const names=new Map()
+ const options=tracks.map((track,i)=>{
+  const tag=track.language?.trim()
+  const language=tag&&tag!=='und'?(audioLanguageNames?.of(tag)||tag.toUpperCase()):''
+  const title=track.title?.trim()
+  const name=[language,title&&title.toLowerCase()!==language.toLowerCase()?title:''].filter(Boolean).join(' · ')||'Track '+(i+1)
+  const layout=track.channelLayout?.replace(/\(.*\)$/,'')?.trim()
+  const channels=track.channels===1?'Mono':track.channels===2?'Stereo':layout|| (track.channels?track.channels+' channels':'')
+  const label=channels?name+' · '+channels:name
+  names.set(label,(names.get(label)||0)+1)
+  return {...track,label}
+ })
+ return options.map((track,i)=>names.get(track.label)>1?{...track,label:track.label+' · Track '+(i+1)}:track)
+}
+
 const subtitleLanguages={
  en:['en','English'],eng:['en','English'],english:['en','English'],
  da:['da','Danish'],dan:['da','Danish'],danish:['da','Danish'],

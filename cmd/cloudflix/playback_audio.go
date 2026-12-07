@@ -13,6 +13,16 @@ type playbackAudio struct{
  Present bool `json:"present"`
  NeedsCompatibility bool `json:"needsCompatibility"`
  Duration float64 `json:"duration,omitempty"`
+ Tracks []playbackAudioTrack `json:"tracks"`
+}
+
+type playbackAudioTrack struct{
+ Index int `json:"index"`
+ Language string `json:"language,omitempty"`
+ Title string `json:"title,omitempty"`
+ Channels int `json:"channels,omitempty"`
+ ChannelLayout string `json:"channelLayout,omitempty"`
+ Default bool `json:"default"`
 }
 
 func audioForPlayback(stream *ffStream)playbackAudio{
@@ -52,7 +62,14 @@ func (a *application) playbackAudioInfo(w http.ResponseWriter,r *http.Request){
  parsed,err:=probeVideo(ctx,ffprobe,source)
  if err!=nil{fail(w,http.StatusUnprocessableEntity,err.Error());return}
  w.Header().Set("Cache-Control","no-store")
- info:=audioForPlayback(parsed.defaultAudio())
+ primary:=parsed.defaultAudio()
+ info:=audioForPlayback(primary)
  info.Duration=parsed.durationSeconds()
+ tracks:=parsed.audioStreams()
+ info.Tracks=make([]playbackAudioTrack,0,len(tracks))
+ for _,track:=range tracks{
+  info.Tracks=append(info.Tracks,playbackAudioTrack{Index:track.Index,Language:mkvLanguage(track.Tags.Language),
+   Title:track.audioTitle(),Channels:track.Channels,ChannelLayout:track.ChannelLayout,Default:track==primary})
+ }
  respond(w,http.StatusOK,info)
 }

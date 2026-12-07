@@ -6,7 +6,7 @@
   start: number
   duration: number
   formatTime: (position:number)=>string
-  onseek: (position:number,play:boolean)=>void
+  onseek: (position:number)=>void
   onfullscreen: ()=>void
  } = $props()
 
@@ -15,6 +15,7 @@
  let volume = $state(1)
  let muted = $state(false)
  let preview = $state<number|null>(null)
+ let pendingTimelineClick=false
  const position = $derived(duration>0?Math.min(duration,preview??start+elapsed):start+elapsed)
 
  $effect(()=>{
@@ -34,14 +35,29 @@
 
  const togglePlayback=()=>{
   if(!video)return
-  if(video.ended){onseek(0,true);return}
+  if(video.ended){onseek(0);return}
   if(video.paused)void video.play().catch(()=>{})
   else video.pause()
  }
 
  const commitSeek=(target:HTMLInputElement)=>{
   preview=null
-  onseek(target.valueAsNumber,!paused)
+  pendingTimelineClick=false
+  onseek(target.valueAsNumber)
+ }
+
+ const resumeOnTimelineClick=()=>{
+  // Clicking the current position may not fire change. Resume the existing
+  // stream in that case instead of restarting it.
+  if(!pendingTimelineClick)return
+  pendingTimelineClick=false
+  if(video?.ended){onseek(0);return}
+  if(video?.paused)void video.play().catch(()=>{})
+ }
+
+ const cancelTimelinePreview=()=>{
+  preview=null
+  pendingTimelineClick=false
  }
 
  const setVolume=(target:HTMLInputElement)=>{
@@ -57,8 +73,9 @@
  </button>
  <input class="cinema-stream-seek" type="range" min="0" max={duration} step="0.1" value={position}
   disabled={duration<=0} aria-label="Seek" aria-valuetext={formatTime(position)+' of '+(duration?formatTime(duration):'unknown duration')}
+  onpointerdown={()=>pendingTimelineClick=true} onclick={resumeOnTimelineClick}
   oninput={(event)=>preview=event.currentTarget.valueAsNumber} onchange={(event)=>commitSeek(event.currentTarget)}
-  onblur={()=>preview=null} onpointercancel={()=>preview=null}/>
+  onblur={cancelTimelinePreview} onpointercancel={cancelTimelinePreview}/>
  <span class="cinema-stream-time">{formatTime(position)} / {duration?formatTime(duration):'--:--'}</span>
  <button type="button" onclick={()=>{if(video)video.muted=!muted}} disabled={!video} aria-label={muted?'Unmute':'Mute'}>
   {#if muted}<VolumeX size={17}/>{:else}<Volume2 size={17}/>{/if}

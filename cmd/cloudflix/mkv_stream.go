@@ -32,6 +32,12 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
    return
   }
  }
+ requestedAudio:=-1
+ if raw:=r.URL.Query().Get("audio");raw!=""{
+  var err error
+  requestedAudio,err=strconv.Atoi(raw)
+  if err!=nil || requestedAudio<0{fail(w,http.StatusBadRequest,"Invalid audio track.");return}
+ }
  source,err:=a.verifiedVideoSource(r.PathValue("hash"),r.URL.Query().Get("path"))
  if err!=nil{fail(w,http.StatusNotFound,err.Error());return}
  defer source.Close()
@@ -65,6 +71,11 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
   fail(w,http.StatusBadRequest,"Playback position is outside the video.")
   return
  }
+ audio:=parsed.defaultAudio()
+ if requestedAudio>=0{
+  audio=parsed.audioByIndex(requestedAudio)
+  if audio==nil{fail(w,http.StatusBadRequest,"Audio track is unavailable for this file.");return}
+ }
 
  var video *ffStream
  for i:=range parsed.Streams{
@@ -87,7 +98,7 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
    "-c:v","libx264","-preset","ultrafast","-tune","zerolatency","-crf","23","-maxrate","3M","-bufsize","3M",
    "-pix_fmt","yuv420p","-threads",strconv.Itoa(plan.Threads))
  }
- args=compatibilityAudioArgs(args,parsed.defaultAudio(),false)
+ args=compatibilityAudioArgs(args,audio,0,false)
  args=append(args,"-movflags",playbackMovflags(""),"-frag_duration","1000000","-flush_packets","1","-f","mp4","pipe:1")
  ctx,cancel:=context.WithTimeout(r.Context(),3*time.Hour)
  defer cancel()

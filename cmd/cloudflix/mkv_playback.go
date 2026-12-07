@@ -67,6 +67,7 @@ type ffStream struct{
  CodecName string `json:"codec_name"`
  Profile string `json:"profile"`
  Channels int `json:"channels"`
+ ChannelLayout string `json:"channel_layout"`
  PixelFormat string `json:"pix_fmt"`
  Width int `json:"width"`
  Height int `json:"height"`
@@ -76,6 +77,7 @@ type ffStream struct{
  Tags struct{
   Language string `json:"language"`
   Title string `json:"title"`
+  HandlerName string `json:"handler_name"`
  } `json:"tags"`
 }
 type ffProbe struct{
@@ -543,7 +545,7 @@ func commandFromMKV(ctx context.Context,exe string,source *os.File,args ...strin
 func probeVideo(ctx context.Context,ffprobe string,source *os.File)(ffProbe,error){
  var parsed ffProbe
  raw,err:=commandFromMKV(ctx,ffprobe,source,
-  "-v","error","-show_entries","stream=index,codec_type,codec_name,profile,channels,pix_fmt,width,height:stream_disposition=default:stream_tags=language,title:format=duration",
+  "-v","error","-show_entries","stream=index,codec_type,codec_name,profile,channels,channel_layout,pix_fmt,width,height:stream_disposition=default:stream_tags=language,title,handler_name:format=duration",
   "-of","json","-i","/proc/self/fd/3")
  if err!=nil{return parsed,errors.New("Unable to read the video container. Check the file's format.")}
  if json.Unmarshal(raw,&parsed)!=nil{return parsed,errors.New("The video stream information is invalid.")}
@@ -565,13 +567,44 @@ func (parsed ffProbe) defaultAudio()*ffStream{
  return first
 }
 
-func compatibilityAudioArgs(args []string,audio *ffStream,copyAAC bool)[]string{
- if audio==nil{return args}
- args=append(args,"-map","0:"+strconv.Itoa(audio.Index))
- if copyAAC && strings.EqualFold(audio.CodecName,"aac") && strings.EqualFold(audio.Profile,"LC") && audio.Channels>0 && audio.Channels<=2{
-  return append(args,"-c:a","copy")
+func (parsed ffProbe) audioByIndex(index int)*ffStream{
+ for i:=range parsed.Streams{
+  if parsed.Streams[i].Index==index && parsed.Streams[i].CodecType=="audio"{return &parsed.Streams[i]}
  }
- return append(args,"-c:a","aac","-profile:a","aac_low","-ac","2","-b:a","160k")
+ return nil
+}
+
+func (parsed ffProbe) audioStreams()[]*ffStream{
+ var tracks []*ffStream
+ for i:=range parsed.Streams{
+  if parsed.Streams[i].CodecType=="audio"{tracks=append(tracks,&parsed.Streams[i])}
+ }
+ return tracks
+}
+
+func (stream ffStream) audioTitle()string{
+ title:=strings.TrimSpace(stream.Tags.Title)
+ if title==""{
+  title=strings.TrimSpace(stream.Tags.HandlerName)
+  if title=="SoundHandler" || title=="Core Media Audio"{title=""}
+ }
+ title=strings.TrimSpace(strings.Map(func(r rune)rune{
+  if r<' ' || r=='\u007f'{return ' '}
+  return r
+ },title))
+ runes:=[]rune(title)
+ return string(runes[:min(80,len(runes))])
+}
+
+func compatibilityAudioArgs(args []string,audio *ffStream,output int,copyAAC bool)[]string{
+ if audio==nil{return args}
+ spec:=":a:"+strconv.Itoa(output)
+ args=append(args,"-map","0:"+strconv.Itoa(audio.Index))
+ if title:=audio.audioTitle();title!=""{args=append(args,"-metadata:s"+spec,"handler_name="+title)}
+ if copyAAC && strings.EqualFold(audio.CodecName,"aac") && strings.EqualFold(audio.Profile,"LC") && audio.Channels>0 && audio.Channels<=2{
+  return append(args,"-c"+spec,"copy")
+ }
+ return append(args,"-c"+spec,"aac","-profile"+spec,"aac_low","-ac"+spec,"2","-b"+spec,"160k")
 }
 
 func (a *application) convertMKVVideo(ctx context.Context,ffmpeg string,source *os.File,job *mkvJob,duration string,args ...string)error{
@@ -696,6 +729,8 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
  sourceHeight:=0
  var mappedStreams []int
  audio:=parsed.defaultAudio()
+ audioStreams:=parsed.audioStreams()
+ if !permanent && audio!=nil{audioStreams=[]*ffStream{audio}}
  omittedTimedStreams:=false
  for _,stream:=range parsed.Streams{
   if stream.CodecType=="video" && !sawVideo{
@@ -703,11 +738,10 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
    sourceHeight=stream.Height
    copyVideo=stream.browserH264()
    mappedStreams=append(mappedStreams,stream.Index)
-  }else if stream.CodecType=="video" || stream.CodecType=="subtitle" || (stream.CodecType=="audio" && stream.Index!=audio.Index){
+  }else if stream.CodecType=="video" || stream.CodecType=="subtitle"{
    omittedTimedStreams=true
   }
  }
- if audio!=nil{mappedStreams=append(mappedStreams,audio.Index)}
  if !sawVideo{
   a.updateMKVJob(job,"error","This MKV contains no video stream.")
   return
@@ -723,7 +757,10 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
   }
   args=append(args,"-c:v","libx264","-preset","veryfast","-crf","24","-pix_fmt","yuv420p","-threads",strconv.Itoa(plan.Threads))
  }
- args=compatibilityAudioArgs(args,audio,true)
+ for i,track:=range audioStreams{
+  mappedStreams=append(mappedStreams,track.Index)
+  args=compatibilityAudioArgs(args,track,i,true)
+ }
  flags:=playbackMovflags(key)
  if permanent{flags="+faststart";args=append([]string{"-xerror"},args...)}
  args=append(args,"-movflags",flags,"-fs",strconv.FormatInt(limit,10),temporary)
@@ -744,6 +781,10 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
   if !omittedTimedStreams{mappedStreams=nil}
   if !verifyLibraryMP4(ctx,ffprobe,temporary,parsed.Format.Duration,source,copyVideo,mappedStreams...){
    a.updateMKVJob(job,"error","Converted MP4 failed verification. The original MKV was kept.")
+   return
+  }
+  if len(audioStreams)>1 && !verifyLibraryAudioTrackCount(ctx,ffprobe,temporary,len(audioStreams)){
+   a.updateMKVJob(job,"error","Converted MP4 did not preserve all audio tracks. The original MKV was kept.")
    return
   }
  }

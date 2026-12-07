@@ -22,13 +22,13 @@
  import { confirmDialog } from '$lib/components/ui/alert-dialog/index.js'
  import { Toaster, toast } from '$lib/components/ui/sonner/index.js'
  import { selectLibraryPage, countDownloading } from './lib/library.js'
- import {findPlayback,mediaURL,saveMedia} from './lib/media.js'
+ import {audioTrackOptions,findPlayback,mediaURL,saveMedia} from './lib/media.js'
  import {createVersionReloadMonitor} from './lib/version-reload.js'
  import {applySubtitleSelection} from './lib/subtitles.js'
  import CompatibilityControls from './lib/components/CompatibilityControls.svelte'
  import {copyToClipboard} from './lib/clipboard.js'
  import {browserLabel,clientDetail,describeSession} from './lib/user-agent.js'
- import { Film, House, Download, Search, Pause, Play, Trash2, HardDrive, HardDriveDownload, Database, Settings, LogOut, Plus, X, CheckCircle2, Shield, Clapperboard, AlertCircle, Star, ChevronLeft, ChevronRight, Maximize2, MonitorPlay, MonitorSmartphone, Users, RefreshCw, ArrowUpCircle, Files, Copy, DownloadCloud, Subtitles } from '@lucide/svelte'
+ import { Film, House, Download, Search, Pause, Play, Trash2, HardDrive, HardDriveDownload, Database, Settings, LogOut, Plus, X, CheckCircle2, Shield, Clapperboard, AlertCircle, Star, ChevronLeft, ChevronRight, Maximize2, MonitorPlay, MonitorSmartphone, Users, RefreshCw, ArrowUpCircle, Files, Copy, DownloadCloud, Subtitles, Volume2 } from '@lucide/svelte'
 
  type Movie = {hash:string,title:string,year:string,genre:string,poster:string,backdrop:string,rating:number,size:number,completed:number,progress:number,status:string,converted?:boolean,error?:string,files:{path:string,size:number,completed?:number}[]}
  type InspectedFile = {path:string,size:number,selected:boolean}
@@ -62,9 +62,12 @@
  let playbackVolume = $state(1)
  let playbackMuted = $state(false)
  let playbackError = $state('')
- let compatibleStream = $state<{path:string,attempt:number,start:number,duration:number,play:boolean}|null>(null)
+ let compatibleStream = $state<{path:string,attempt:number,start:number,duration:number,play:boolean,audioIndex?:number}|null>(null)
  const supportsCompatibleStream = typeof navigator!=='undefined'&&/(?:Chrome|Chromium)\//i.test(navigator.userAgent)&&!/(?:iPhone|iPad|iPod)/i.test(navigator.userAgent)
- let audioInfo = $state<{present:boolean,needsCompatibility:boolean,duration?:number}|null>(null)
+ let audioInfo = $state<{present:boolean,needsCompatibility:boolean,duration?:number,tracks?:Parameters<typeof audioTrackOptions>[0]}|null>(null)
+ type NativeAudioTracks = ArrayLike<{enabled:boolean}>&EventTarget
+ let nativeAudioIndex = $state<number|null>(null)
+ let canSelectNativeAudio = $state(false)
  let mkvStatus = $state<MKVStatus|null>(null)
  type MKVAttempt = {hash:string,path:string,pending:boolean,restarted:boolean}
  let mkvAttempt:MKVAttempt|null=null
@@ -148,6 +151,9 @@
  const selectedPlayback = $derived(selected?findPlayback(selected.files):{video:null,subtitles:[]})
  const selectedIsMKV = $derived(Boolean(selectedPlayback.video?.path.toLowerCase().endsWith('.mkv')))
  const activeCompatibleStream = $derived(compatibleStream?.path===selectedPlayback.video?.path?compatibleStream:null)
+ const audioOptions = $derived(audioTrackOptions(audioInfo?.tracks??[]))
+ const preferredAudio = $derived(audioOptions.find(track=>track.default)??audioOptions[0])
+ const selectedAudioIndex = $derived(activeCompatibleStream?.audioIndex??nativeAudioIndex??preferredAudio?.index)
  const streamDuration = $derived(audioInfo?.duration||activeCompatibleStream?.duration||0)
  const audioInfoURL = $derived(selected?.status==='completed'&&selectedPlayback.video
    ?'playback/'+encodeURIComponent(selected.hash)+'/audio?path='+encodeURIComponent(selectedPlayback.video.path)
@@ -155,6 +161,7 @@
  const playbackVideoURL = $derived(selected&&selectedPlayback.video
    ?(activeCompatibleStream
      ?'/api/playback/'+encodeURIComponent(selected.hash)+'/stream?path='+encodeURIComponent(selectedPlayback.video.path)+'&start='+activeCompatibleStream.start+'&attempt='+activeCompatibleStream.attempt
+       +(activeCompatibleStream.audioIndex===undefined?'':'&audio='+activeCompatibleStream.audioIndex)
      :(selectedIsMKV&&mkvStatus?.videoURL)||mediaURL(selected.hash,selectedPlayback.video.path))
    :'')
  const showVideo = $derived(!selectedIsMKV||!mkvStatus||mkvStatus.state==='ready')
@@ -302,7 +309,36 @@
       ?'This browser could not play the original MKV.'
       :'Your browser could not play this video.'
  }
- const startCompatibleStream=(position?:number,play=true)=>{
+ const getNativeAudioTracks=(video:HTMLVideoElement|null)=>(video as (HTMLVideoElement&{audioTracks?:NativeAudioTracks})|null)?.audioTracks
+ $effect(()=>{
+  const list=getNativeAudioTracks(playerVideo)
+  const options=audioOptions
+  canSelectNativeAudio=false
+  nativeAudioIndex=null
+  if(!list||activeCompatibleStream||options.length<2)return
+  const sync=()=>{
+   const complete=list.length===options.length
+   canSelectNativeAudio=complete
+   nativeAudioIndex=complete?options[Array.from(list).findIndex(track=>track.enabled)]?.index??null:null
+  }
+  const events=['addtrack','removetrack','change']
+  for(const event of events)list.addEventListener(event,sync)
+  sync()
+  return ()=>{for(const event of events)list.removeEventListener(event,sync)}
+ })
+ const selectAudioTrack=(value:string)=>{
+  const index=Number(value)
+  const ordinal=audioOptions.findIndex(track=>track.index===index)
+  if(ordinal<0||index===selectedAudioIndex)return
+  const list=getNativeAudioTracks(playerVideo)
+  if(canSelectNativeAudio&&list?.length===audioOptions.length){
+   for(let i=0;i<list.length;i++)list[i].enabled=i===ordinal
+   nativeAudioIndex=index
+   return
+  }
+  if(supportsCompatibleStream)startCompatibleStream(undefined,!playerVideo||!playerVideo.paused,index)
+ }
+ const startCompatibleStream=(position?:number,play=true,audioIndex=selectedAudioIndex)=>{
   const path=selectedPlayback.video?.path
   if(!path)return
   const prior=activeCompatibleStream
@@ -318,7 +354,7 @@
   resumeSeekPending=false
   resumeTarget=null
   playbackError=''
-  compatibleStream={path,attempt:(prior?.attempt??0)+1,start,duration,play}
+  compatibleStream={path,attempt:(prior?.attempt??0)+1,start,duration,play,audioIndex}
  }
  $effect(()=>{
   const endpoint=audioInfoURL
@@ -329,8 +365,9 @@
   void call(endpoint,'GET',undefined,controller.signal).then(info=>{
    if(controller.signal.aborted||audioInfoURL!==endpoint||typeof info?.present!=='boolean')return
    audioInfo=info
-   if(info.needsCompatibility&&supportsCompatibleStream&&!mkvStatus&&!activeCompatibleStream){
-    const video=playerVideo
+   const video=playerVideo
+   const needsDefaultSwitch=preferredAudio?.index!==audioOptions[0]?.index&&getNativeAudioTracks(video)?.length!==audioOptions.length
+   if((info.needsCompatibility||needsDefaultSwitch)&&supportsCompatibleStream&&!mkvStatus&&!activeCompatibleStream){
     startCompatibleStream(undefined,!video||video.readyState<2||!video.paused)
    }
   }).catch(()=>{}).finally(()=>clearTimeout(timeout))
@@ -1451,6 +1488,21 @@
           <Select.Item value="none">None</Select.Item>
           {#each playbackTracks as sub,i (sub.path)}
            <Select.Item value={String(i)}>{sub.label}</Select.Item>
+          {/each}
+         </Select.Content>
+        </Select.Root>
+       {/if}
+       {#if showVideo&&audioOptions.length>1&&(supportsCompatibleStream||canSelectNativeAudio)}
+        <Select.Root type="single" value={String(selectedAudioIndex??preferredAudio?.index)} onValueChange={selectAudioTrack}>
+         <Select.Trigger class="cinema-audio-select" size="sm" aria-label="Audio track">
+          <span class="cinema-caption-face">
+           <Volume2 size={14}/>
+           <Select.Value>{audioOptions.find(track=>track.index===selectedAudioIndex)?.label||'Audio'}</Select.Value>
+          </span>
+         </Select.Trigger>
+         <Select.Content class="cinema-caption-menu">
+          {#each audioOptions as track (track.index)}
+           <Select.Item value={String(track.index)}>{track.label}</Select.Item>
           {/each}
          </Select.Content>
         </Select.Root>

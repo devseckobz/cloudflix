@@ -89,3 +89,12 @@ test('MKV playback uses the verified original and conversion is opt-in',()=>{
  assert.match(component,/mkvPlaybackPoll=setInterval/)
  assert.match(footer,/\{#each playbackTracks as sub,i \(sub\.path\)\}/)
 })
+
+test('the player reports loading after a seek and listens for media readiness',()=>{
+ assert.match(footer,/onseeking=\{handlePlaybackLoading\}/)
+ assert.match(footer,/onwaiting=\{handlePlaybackLoading\}/)
+ assert.match(footer,/onseeked=\{handlePlaybackReady\}/)
+ assert.match(footer,/oncanplay=\{handlePlaybackReady\}/)
+ assert.match(footer,/class="cinema-playback-status" role="status"[\s\S]*Loading seek position…/)
+ assert.match(component,/playbackLoading=position===undefined\?'loading':'seeking'/)
+})

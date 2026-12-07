@@ -62,6 +62,7 @@
  let playbackVolume = $state(1)
  let playbackMuted = $state(false)
  let playbackError = $state('')
+ let playbackLoading = $state<'loading'|'seeking'|null>(null)
  let compatibleStream = $state<{path:string,attempt:number,start:number,duration:number,play:boolean,audioIndex?:number}|null>(null)
  const supportsCompatibleStream = typeof navigator!=='undefined'&&/(?:Chrome|Chromium)\//i.test(navigator.userAgent)&&!/(?:iPhone|iPad|iPod)/i.test(navigator.userAgent)
  let audioInfo = $state<{present:boolean,needsCompatibility:boolean,duration?:number,tracks?:Parameters<typeof audioTrackOptions>[0]}|null>(null)
@@ -298,11 +299,24 @@
  const handleMetadata=()=>{
   syncSubtitleTracks()
   playbackError=''
+  if(playerVideo?.paused&&!playerVideo.autoplay)playbackLoading=null
   if(!activeCompatibleStream)void applyResumeSeek()
  }
  const handlePause=()=>{if(!closingTheater)saveProgressNow()}
+ const handlePlaybackLoading=(event:Event)=>{
+  const video=playerVideo
+  if(!video||event.currentTarget!==video)return
+  if(event.type==='seeking')playbackLoading='seeking'
+  else if(event.type==='loadstart'||(!video.paused&&!video.ended))playbackLoading??='loading'
+ }
+ const handlePlaybackReady=(event:Event)=>{
+  const video=playerVideo
+  if(!video||event.currentTarget!==video||video.seeking)return
+  if(event.type!=='seeked'||video.paused||video.readyState>=HTMLMediaElement.HAVE_FUTURE_DATA)playbackLoading=null
+ }
  const handlePlaybackError=(event:Event)=>{
   if(event.currentTarget!==playerVideo)return
+  playbackLoading=null
   playbackError=activeCompatibleStream
     ?'The compatibility stream could not play. Try again or download the file.'
     :selectedIsMKV&&!mkvStatus
@@ -354,6 +368,7 @@
   resumeSeekPending=false
   resumeTarget=null
   playbackError=''
+  playbackLoading=position===undefined?'loading':'seeking'
   compatibleStream={path,attempt:(prior?.attempt??0)+1,start,duration,play,audioIndex}
  }
  $effect(()=>{
@@ -429,6 +444,7 @@
      resumeSeekPending=true
    }
    playbackError=''
+   playbackLoading=null
    compatibleStream=null
    const attempt={hash:movie.hash,path:file.path,pending:false,restarted:false}
    mkvAttempt=attempt
@@ -437,6 +453,7 @@
  }
  const openMovie=(movie:Movie,resume?:ResumeState|null)=>{
    playbackError=''
+   playbackLoading=null
    compatibleStream=null
    playerVideo=null
    selectedSubtitle=-1
@@ -469,6 +486,7 @@
    selectedSubtitle=-1
    ccEnabled=false
    playbackError=''
+   playbackLoading=null
    compatibleStream=null
    resumeTarget=null
    resumeSeekPending=false
@@ -1426,7 +1444,14 @@
         playsinline
         preload="metadata"
         src={playbackVideoURL}
+        onloadstart={handlePlaybackLoading}
         onloadedmetadata={handleMetadata}
+        onseeking={handlePlaybackLoading}
+        onwaiting={handlePlaybackLoading}
+        onseeked={handlePlaybackReady}
+        oncanplay={handlePlaybackReady}
+        onplaying={handlePlaybackReady}
+        onended={handlePlaybackReady}
         onpause={handlePause}
         poster={selected.backdrop?backdrop(selected.backdrop):selected.poster?poster(selected.poster):undefined}
         onerror={handlePlaybackError}
@@ -1438,6 +1463,11 @@
         Your browser does not support HTML5 video.
        </video>
       {/key}
+      <div class="cinema-playback-status" role="status">
+       {#if playbackLoading}
+        <span><Spinner class="size-4 motion-reduce:animate-none" aria-hidden="true"/>{playbackLoading==='seeking'?'Loading seek position…':'Buffering video…'}</span>
+       {/if}
+      </div>
       {#if activeCompatibleStream}
        <CompatibilityControls video={playerVideo} start={activeCompatibleStream.start} duration={streamDuration} formatTime={formatPosition}
         onseek={startCompatibleStream} onfullscreen={enterFullscreen}/>

@@ -1,6 +1,7 @@
 package main
 
 import (
+ "bufio"
  "bytes"
  "context"
  "crypto/sha256"
@@ -9,6 +10,7 @@ import (
  "errors"
  "io"
  "log"
+ "math"
  "net/http"
  "net/url"
  "os"
@@ -326,6 +328,16 @@ func mkvTrackName(raw string,index int)string{
 }
 func (a *application) mkvStatusFor(hash,path,userAgent string)mkvResult{
  result:=mkvResult{State:"idle",Subtitles:[]mkvCaption{}}
+ // Read the job before checking disk. Publication writes the manifest before
+ // marking the job ready, so a poll cannot miss both the job and its output.
+ if a.playback!=nil{
+  a.playback.mu.Lock()
+  if job:=a.playback.jobs[a.outputKey(hash,path,userAgent)];job!=nil && job.state!="ready"{
+   result.State=job.state
+   result.Message=job.message
+  }
+  a.playback.mu.Unlock()
+ }
  dir,err:=a.playbackOutputDir()
  if err!=nil{return mkvResult{State:"error",Message:"Unable to access the video cache.",Subtitles:[]mkvCaption{}}}
  key:=mkvKey(hash,path)
@@ -341,6 +353,7 @@ func (a *application) mkvStatusFor(hash,path,userAgent string)mkvResult{
  }else{tracks=readyLayout(dir,key,clientNeedsFaststart(userAgent))}
  if tracks!=nil{
   result.State="ready"
+  result.Message=""
   result.VideoURL="/api/playback/"+hash+"/video?path="+url.QueryEscape(path)
   for _,track:=range tracks{
    result.Subtitles=append(result.Subtitles,mkvCaption{
@@ -350,14 +363,6 @@ func (a *application) mkvStatusFor(hash,path,userAgent string)mkvResult{
   }
   return result
  }
- if a.playback==nil{return result}
- a.playback.mu.Lock()
- job:=a.playback.jobs[a.outputKey(hash,path,userAgent)]
- if job!=nil && job.state!="ready"{
-  result.State=job.state
-  result.Message=job.message
- }
- a.playback.mu.Unlock()
  return result
 }
 func (a *application) mkvStatus(w http.ResponseWriter,r *http.Request){
@@ -395,6 +400,10 @@ func (a *application) startPrepare(hash,path,userAgent string)(mkvResult,error){
   e:=a.engine
   e.mu.Lock()
   defer e.mu.Unlock()
+  if status:=a.mkvStatusFor(hash,path,userAgent);status.State=="ready"{
+   source.Close()
+   return status,nil
+  }
   item:=e.entries[hash]
   info,err:=source.Stat()
   current,currentErr:=os.Lstat(filepath.Join(e.downloads,filepath.FromSlash(path)))
@@ -424,7 +433,7 @@ func (a *application) startPrepare(hash,path,userAgent string)(mkvResult,error){
  m.jobs[key]=job
  m.mu.Unlock()
  go a.convertMKV(source,hash,path,key,job)
- return a.mkvStatusFor(hash,path,userAgent),nil
+ return mkvResult{State:"queued",Message:"Waiting to prepare your MKV for browser playback",Subtitles:[]mkvCaption{}},nil
 }
 
 // prepareInBackground is the engine's completion hook: it converts a finished
@@ -480,17 +489,52 @@ func (w *boundedCommandOutput)Write(p []byte)(int,error){
  }
  return w.data.Write(p)
 }
-func commandFromMKV(ctx context.Context,exe string,source *os.File,args ...string)([]byte,error){
+func mkvCommand(ctx context.Context,exe string,source *os.File,args ...string)(*exec.Cmd,error){
  // The /proc/self/fd/3 input stays inside an os.Root capability and remains
  // seekable. Reset the shared offset before starting each external tool.
  if _,err:=source.Seek(0,io.SeekStart);err!=nil{return nil,err}
  cmd:=exec.CommandContext(ctx,exe,args...)
  cmd.ExtraFiles=[]*os.File{source}
  cmd.Stderr=io.Discard
+ return cmd,nil
+}
+
+func commandFromMKV(ctx context.Context,exe string,source *os.File,args ...string)([]byte,error){
+ cmd,err:=mkvCommand(ctx,exe,source,args...)
+ if err!=nil{return nil,err}
  var output boundedCommandOutput
  cmd.Stdout=&output
- err:=cmd.Run()
+ err=cmd.Run()
  return output.data.Bytes(),err
+}
+
+func (a *application) convertMKVVideo(ctx context.Context,ffmpeg string,source *os.File,job *mkvJob,duration string,args ...string)error{
+ seconds,err:=strconv.ParseFloat(duration,64)
+ if err!=nil || !(seconds>0) || math.IsInf(seconds,0){
+  _,err=commandFromMKV(ctx,ffmpeg,source,args...)
+  return err
+ }
+ args=append([]string{"-progress","pipe:1","-stats_period","2"},args...)
+ cmd,err:=mkvCommand(ctx,ffmpeg,source,args...)
+ if err!=nil{return err}
+ progress,err:=cmd.StdoutPipe()
+ if err!=nil{return err}
+ if err=cmd.Start();err!=nil{progress.Close();return err}
+ last:=0
+ scanner:=bufio.NewScanner(progress)
+ for scanner.Scan(){
+  raw,ok:=strings.CutPrefix(scanner.Text(),"out_time_us=")
+  if !ok{continue}
+  elapsed,err:=strconv.ParseInt(raw,10,64)
+  if err!=nil{continue}
+  percent:=int(min(99,float64(elapsed)/1e6/seconds*100))
+  if percent<=last{continue}
+  last=percent
+  a.updateMKVJob(job,"processing","Preparing browser-compatible MP4 · "+strconv.Itoa(percent)+"%")
+ }
+ scanErr:=scanner.Err()
+ if scanErr!=nil{progress.Close()}
+ return errors.Join(scanErr,cmd.Wait())
 }
 // Both layouts use the same codecs. A prepared sibling only needs remuxing,
 // even if the original MKV needed a full encode.
@@ -536,7 +580,7 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
   a.updateMKVJob(job,"error","Playback preparation was cancelled.")
   return
  }
- a.updateMKVJob(job,"processing","Preparing a browser-compatible MP4. Large movies may take some time.")
+ a.updateMKVJob(job,"processing","Inspecting the MKV streams…")
  ctx,cancel:=context.WithTimeout(jobCtx,3*time.Hour)
  defer cancel()
  ffmpeg,err:=mediatools.Resolve(a.dataDir,"ffmpeg")
@@ -585,17 +629,6 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
   a.updateMKVJob(job,"error","The MKV stream information is invalid.")
   return
  }
- hasVideo:=false
- sourceHeight:=0
- for _,stream:=range parsed.Streams{
-  if stream.CodecType!="video"{continue}
-  hasVideo=true
-  if stream.Height>sourceHeight{sourceHeight=stream.Height}
- }
- if !hasVideo{
-  a.updateMKVJob(job,"error","This MKV contains no video stream.")
-  return
- }
  // Fixed arguments only; users cannot inject shell commands or paths.
  // Compatible H.264/AAC streams can be remuxed quickly without re-encoding.
  // HEVC, 10-bit H.264, and other codecs are converted to H.264/AAC.
@@ -603,9 +636,11 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
  copyAudio:=false
  sawVideo:=false
  sawAudio:=false
+ sourceHeight:=0
  for _,stream:=range parsed.Streams{
   if stream.CodecType=="video" && !sawVideo{
    sawVideo=true
+   sourceHeight=stream.Height
    copyVideo=strings.EqualFold(stream.CodecName,"h264") && strings.EqualFold(stream.PixelFormat,"yuv420p")
   }
   if stream.CodecType=="audio" && !sawAudio{
@@ -613,18 +648,19 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
    copyAudio=strings.EqualFold(stream.CodecName,"aac")
   }
  }
- // Size the encoder to this host and this movie before spending minutes on it.
- // A 4K encode needs ~1.4 GB; starting one on a 1 GB VPS ends in an OOM kill
- // halfway through, which is worse than refusing and keeping the original.
- plan:=planTranscode(hostMemoryProfile(),sourceHeight,permanent)
- if plan.Refuse!=""{
-  a.updateMKVJob(job,"error",plan.Refuse)
+ if !sawVideo{
+  a.updateMKVJob(job,"error","This MKV contains no video stream.")
   return
  }
 
  args:=[]string{"-nostdin","-hide_banner","-loglevel","error","-y",
   "-i","/proc/self/fd/3","-map","0:v:0","-map","0:a:0?","-sn","-dn"}
  if copyVideo{args=append(args,"-c:v","copy")}else{
+  plan:=planTranscode(hostMemoryProfile(),sourceHeight,permanent)
+  if plan.Refuse!=""{
+   a.updateMKVJob(job,"error",plan.Refuse)
+   return
+  }
   args=append(args,"-c:v","libx264","-preset","veryfast","-crf","24","-pix_fmt","yuv420p","-threads",strconv.Itoa(plan.Threads))
  }
  if copyAudio{args=append(args,"-c:a","copy")}else{
@@ -633,8 +669,9 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
  flags:=playbackMovflags(key)
  if permanent{flags="+faststart";args=append([]string{"-xerror"},args...)}
  args=append(args,"-movflags",flags,"-fs",strconv.FormatInt(limit,10),temporary)
+ a.updateMKVJob(job,"processing","Preparing a browser-compatible MP4. Large movies may take some time.")
  if permanent || !remuxCachedLayout(ctx,ffmpeg,dir,key,temporary){
-  if _,err:=commandFromMKV(ctx,ffmpeg,source,args...);err!=nil{
+  if err:=a.convertMKVVideo(ctx,ffmpeg,source,job,parsed.Format.Duration,args...);err!=nil{
    a.updateMKVJob(job,"error","MKV conversion failed. Check available disk space and whether the movie file is valid.")
    return
   }
@@ -644,9 +681,12 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
   a.updateMKVJob(job,"error","Converted video is unavailable or exceeds the storage limit.")
   return
  }
- if permanent && !verifyLibraryMP4(ctx,ffprobe,temporary,parsed.Format.Duration,source,copyVideo){
-  a.updateMKVJob(job,"error","Converted MP4 failed verification. The original MKV was kept.")
-  return
+ if permanent{
+  a.updateMKVJob(job,"processing","Verifying the converted MP4…")
+  if !verifyLibraryMP4(ctx,ffprobe,temporary,parsed.Format.Duration,source,copyVideo){
+   a.updateMKVJob(job,"error","Converted MP4 failed verification. The original MKV was kept.")
+   return
+  }
  }
  // Text subtitle tracks are selected first so a single ffmpeg pass can write
  // all of them. Each track used to be its own process, which re-opened and
@@ -670,6 +710,7 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
  }
  tracks:=make([]mkvTrack,0,len(targets))
  if len(targets)>0{
+  a.updateMKVJob(job,"processing","Extracting embedded subtitles…")
   outputs:=make([]string,len(targets))
   batch:=[]string{"-nostdin","-hide_banner","-loglevel","error","-y","-i","/proc/self/fd/3"}
   for i,target:=range targets{

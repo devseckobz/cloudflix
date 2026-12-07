@@ -60,7 +60,8 @@
  let playerVideo = $state<HTMLVideoElement|null>(null)
  let playbackError = $state('')
  let mkvStatus = $state<MKVStatus|null>(null)
- let mkvPollActive=false
+ type MKVAttempt = {hash:string,path:string,pending:boolean,restarted:boolean}
+ let mkvAttempt:MKVAttempt|null=null
  let ccEnabled = $state(false)
  // -1 is "None": no captions are shown until the viewer picks a language.
  let selectedSubtitle = $state(-1)
@@ -181,16 +182,27 @@
    ccEnabled=index>=0
    syncSubtitleTracks()
  }
- const loadMKVStatus=async(hash:string,path:string)=>{
-   if(mkvPollActive)return
-   mkvPollActive=true
+ const isCurrentMKV=(attempt:MKVAttempt)=>mkvAttempt===attempt&&selected?.hash===attempt.hash&&selectedPlayback.video?.path===attempt.path
+ const loadMKVStatus=async(attempt:MKVAttempt,prepare=false)=>{
+   if(attempt.pending||!isCurrentMKV(attempt))return
+   attempt.pending=true
+   const endpoint='playback/'+encodeURIComponent(attempt.hash)
    try{
-     const data=await call('playback/'+encodeURIComponent(hash)+'/status?path='+encodeURIComponent(path))
-     if(selected?.hash===hash && findPlayback(selected.files).video?.path===path)mkvStatus=data as MKVStatus
+     let data:MKVStatus=prepare
+       ?await call(endpoint+'/prepare','POST',{path:attempt.path})
+       :await call(endpoint+'/status?path='+encodeURIComponent(attempt.path))
+     if(!isCurrentMKV(attempt))return
+     if(data.state==='idle'&&!attempt.restarted){
+       attempt.restarted=true
+       data=await call(endpoint+'/prepare','POST',{path:attempt.path})
+     }
+     if(isCurrentMKV(attempt))mkvStatus=data.state==='idle'
+       ?{state:'error',message:'Playback preparation stopped. Try again to restart it.'}
+       :data
    }catch(e){
-     if(selected?.hash===hash)await refresh()
-     if(selected?.hash===hash && findPlayback(selected.files).video?.path===path)mkvStatus={state:'error',message:(e as Error).message}
-   }finally{mkvPollActive=false}
+     if(isCurrentMKV(attempt))await refresh()
+     if(isCurrentMKV(attempt))mkvStatus={state:'error',message:(e as Error).message}
+   }finally{attempt.pending=false}
  }
  // ---------------------------------------------------------------- resume state
  const postWatching=async(hash:string,position:number)=>{
@@ -280,22 +292,20 @@
    revokingSession=''
   }
  }
- const prepareMKV=async(movie:Movie)=>{
+ const prepareMKV=(movie:Movie)=>{
    const file=findPlayback(movie.files).video
    if(!file||!file.path.toLowerCase().endsWith('.mkv'))return
+   const attempt={hash:movie.hash,path:file.path,pending:false,restarted:false}
+   mkvAttempt=attempt
    mkvStatus={state:'queued',message:'Preparing MKV playback…'}
-   try{
-     const data=await call('playback/'+encodeURIComponent(movie.hash)+'/prepare','POST',{path:file.path})
-     if(selected?.hash===movie.hash)mkvStatus=data as MKVStatus
-   }catch(e){
-     if(selected?.hash===movie.hash)mkvStatus={state:'error',message:(e as Error).message}
-   }
+   void loadMKVStatus(attempt,true)
  }
  const openMovie=(movie:Movie,resume?:ResumeState|null)=>{
    playbackError=''
    playerVideo=null
    selectedSubtitle=-1
    ccEnabled=false
+   mkvAttempt=null
    mkvStatus=null
    closingTheater=false
    resumeTarget=resume??null
@@ -321,6 +331,7 @@
    video?.pause()
    playerVideo=null
    selected=null
+   mkvAttempt=null
    mkvStatus=null
    selectedSubtitle=-1
    ccEnabled=false
@@ -504,12 +515,18 @@
    if(state.version)version=state.version
    stateLoaded=true
    if(selected){
+     const becameComplete=selected.status!=='completed'
      const current=movies.find(m=>m.hash===selected?.hash)||null
      if(current?.converted && !selected.converted && playerVideo && playerVideo.currentTime>0){
        resumeTarget={hash:current.hash,position:playerVideo.currentTime}
        resumeSeekPending=true
      }
      if(current!==selected)selected=current
+     if(current?.status==='completed'){
+       if(becameComplete)startWatchingTimer()
+       const path=selectedPlayback.video?.path
+       if(path?.toLowerCase().endsWith('.mkv')&&mkvAttempt?.path!==path)prepareMKV(current)
+     }
      // A movie removed mid-playback unmounts the theater; stop tracking it.
      if(!selected)stopWatchingTimer()
    }
@@ -551,10 +568,9 @@
      }
    },2000)
    const mkvPlaybackPoll=setInterval(()=>{
-     if(auth==='ready'&&selected?.status==='completed'&&selectedIsMKV &&
+     if(auth==='ready'&&mkvAttempt&&selected?.status==='completed'&&selectedIsMKV &&
         (mkvStatus?.state==='queued'||mkvStatus?.state==='processing')){
-       const file=selectedPlayback.video
-       if(file)void loadMKVStatus(selected.hash,file.path)
+       void loadMKVStatus(mkvAttempt)
      }
    },2500)
    const sessionsPoll=setInterval(()=>{
@@ -1095,7 +1111,7 @@
             <div class="queue-file-info">
              {#if m.year}<span class="movie-library-tags"><span class="movie-year-badge">{m.year}</span>{#if m.genre}<span class="movie-genre-badge">{m.genre}</span>{/if}</span>{/if}
              <span>{formatBytes(m.completed)} / {formatBytes(m.size)}</span>
-             {#if m.status==='completed'}<span class="queue-ready"><CheckCircle2 size={12}/> Ready to watch</span>{/if}
+             {#if m.status==='completed'}<span class="queue-ready"><CheckCircle2 size={12}/> {m.converted||!findPlayback(m.files).video?.path.toLowerCase().endsWith('.mkv')?'Ready to watch':'Download complete'}</span>{/if}
             </div>
             {#if m.status==='downloading'||m.status==='paused'}
              <div class="queue-progress">

@@ -78,8 +78,8 @@ test('subtitle dropdown defaults to None and offers every track',()=>{
 })
 
 test('MKV playback prepares a browser-compatible source and makes embedded CC tracks available',()=>{
- assert.match(component,/const prepareMKV=async\(movie:Movie\)/)
- assert.ok(component.includes("call('playback/'+encodeURIComponent(movie.hash)+'/prepare'"))
+ assert.ok(component.includes("const endpoint='playback/'+encodeURIComponent(attempt.hash)"))
+ assert.ok(component.includes("call(endpoint+'/prepare','POST',{path:attempt.path})"))
  assert.match(component,/class="cinema-player-preparing"/)
  assert.match(component,/selectedIsMKV/)
  assert.match(component,/playbackVideoURL/)

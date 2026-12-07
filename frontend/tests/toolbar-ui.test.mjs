@@ -47,6 +47,6 @@ test('toolbar controls share one size token',()=>{
 })
 
 test('subtitle dropdown offers None first and defaults to it',()=>{
- assert.match(app,/let selectedSubtitle = \$state\(-1\)/)
+ assert.match(app,/const selectedSubtitle = \$derived\(findSavedCaption\(playbackTracks,playbackPreferences.caption\)\)/)
  assert.match(app,/<Select\.Item value="none">None<\/Select\.Item>/)
 })

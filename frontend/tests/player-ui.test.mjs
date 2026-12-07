@@ -52,20 +52,21 @@ test('theater ignores backdrop clicks and only its close button dismisses it',()
 })
 
 test('Escape dismisses the theater without touching the Files dialog',()=>{
- assert.match(component,/const handleEscape=\(event:KeyboardEvent\)=>\{/)
- assert.match(component,/if\(event\.key==='Escape'&&selected&&!fileViewer\)closeMovie\(\)/)
- assert.match(component,/window\.addEventListener\('keydown',handleEscape\)/)
- assert.match(component,/window\.removeEventListener\('keydown',handleEscape\)/)
+ assert.match(component,/const handlePlayerKeys=\(event:KeyboardEvent\)=>\{/)
+ assert.match(component,/if\(!selected\|\|!dialog\|\|fileViewer\)/)
+ assert.match(component,/const back=key==='Escape'/)
+ assert.match(component,/else closeMovie\(\)/)
+ assert.match(component,/window\.addEventListener\('keydown',handlePlayerKeys\)/)
+ assert.match(component,/window\.removeEventListener\('keydown',handlePlayerKeys\)/)
 })
 
 test('subtitle dropdown defaults to None and offers every track',()=>{
  // A 31-language release is unreadable as chips, so the picker is one dropdown
  // whose first option is None, which is also the default: no captions until the
  // viewer picks a language.
- assert.match(component,/let ccEnabled = \$state\(false\)/)
- assert.match(component,/let selectedSubtitle = \$state\(-1\)/)
+ assert.match(component,/const selectedSubtitle = \$derived\(findSavedCaption\(playbackTracks,playbackPreferences.caption\)\)/)
  assert.match(component,/const selectCaptionTrack=/)
- assert.match(component,/ccEnabled=index>=0/)
+ assert.match(component,/value==='none'\?-1:Number\(value\)/)
  assert.match(footer,/<Select\.Root/)
  assert.match(footer,/<Select\.Trigger class="cinema-caption-select"/)
  assert.match(footer,/<Select\.Item value="none">None<\/Select\.Item>/)

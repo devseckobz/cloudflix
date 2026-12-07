@@ -115,6 +115,9 @@
  .cinema-stream-seek { flex: 1; min-width: 0; }
  .cinema-stream-time { font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
  .cinema-stream-volume { width: clamp(30px, 9vw, 68px); }
+ :global(.cinema-player-tv) .cinema-stream-controls { padding: 8px 14px; gap: 12px; }
+ :global(.cinema-player-tv) button { height: 44px; flex-basis: 44px; }
+ :global(.cinema-player-tv) .cinema-stream-time { font-size: 16px; }
  .exit-fullscreen { display: none; }
  :global(.cinema-video-frame:fullscreen) .enter-fullscreen { display: none; }
  :global(.cinema-video-frame:fullscreen) .exit-fullscreen { display: block; }

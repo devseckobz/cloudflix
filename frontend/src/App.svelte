@@ -1,5 +1,5 @@
 <script lang="ts">
- import { onMount } from 'svelte'
+ import { onMount, tick } from 'svelte'
  import { Button } from '$lib/components/ui/button/index.js'
  import * as Card from '$lib/components/ui/card/index.js'
  import { Badge } from '$lib/components/ui/badge/index.js'
@@ -25,6 +25,9 @@
  import {audioTrackOptions,findPlayback,mediaURL,saveMedia} from './lib/media.js'
  import {createVersionReloadMonitor} from './lib/version-reload.js'
  import {applySubtitleSelection} from './lib/subtitles.js'
+ import {findSavedAudio,findSavedCaption,loadPlaybackPreferences,savePlaybackPreferences} from './lib/playback-preferences.js'
+ import type {PlaybackPreferences} from './lib/playback-preferences.js'
+ import {directionalControl,focusableControls,isTVBrowser,playerKey} from './lib/player-navigation.js'
  import CompatibilityControls from './lib/components/CompatibilityControls.svelte'
  import {copyToClipboard} from './lib/clipboard.js'
  import {browserLabel,clientDetail,describeSession} from './lib/user-agent.js'
@@ -59,6 +62,11 @@
  let fileViewerError = $state('')
  let fileInspectionPolling=false
  let playerVideo = $state<HTMLVideoElement|null>(null)
+ let playerDialog = $state<HTMLElement|null>(null)
+ let playerOpener:HTMLElement|null=null
+ let captionMenuOpen = $state(false)
+ let audioMenuOpen = $state(false)
+ const tvBrowser=typeof navigator!=='undefined'&&isTVBrowser(navigator.userAgent)
  let playbackVolume = $state(1)
  let playbackMuted = $state(false)
  let playbackError = $state('')
@@ -72,9 +80,7 @@
  let mkvStatus = $state<MKVStatus|null>(null)
  type MKVAttempt = {hash:string,path:string,pending:boolean,restarted:boolean}
  let mkvAttempt:MKVAttempt|null=null
- let ccEnabled = $state(false)
- // -1 is "None": no captions are shown until the viewer picks a language.
- let selectedSubtitle = $state(-1)
+ let playbackPreferences = $state<PlaybackPreferences>({})
  let connected = $state(false)
  let version = $state('v0.1.0-alpha')
  let live:EventSource|null = null
@@ -154,7 +160,8 @@
  const activeCompatibleStream = $derived(compatibleStream?.path===selectedPlayback.video?.path?compatibleStream:null)
  const audioOptions = $derived(audioTrackOptions(audioInfo?.tracks??[]))
  const preferredAudio = $derived(audioOptions.find(track=>track.default)??audioOptions[0])
- const selectedAudioIndex = $derived(activeCompatibleStream?.audioIndex??nativeAudioIndex??preferredAudio?.index)
+ const savedAudio = $derived(findSavedAudio(audioOptions,playbackPreferences.audio))
+ const selectedAudioIndex = $derived(activeCompatibleStream?.audioIndex??nativeAudioIndex??savedAudio?.index??preferredAudio?.index)
  const streamDuration = $derived(audioInfo?.duration||activeCompatibleStream?.duration||0)
  const audioInfoURL = $derived(selected?.status==='completed'&&selectedPlayback.video
    ?'playback/'+encodeURIComponent(selected.hash)+'/audio?path='+encodeURIComponent(selectedPlayback.video.path)
@@ -172,6 +179,7 @@
       ?(mkvStatus.subtitles||[]).map(t=>({path:'embedded:'+t.index,label:t.label,language:t.language,src:t.url}))
       :[])
  ])
+ const selectedSubtitle = $derived(findSavedCaption(playbackTracks,playbackPreferences.caption))
  const statusLabel=(status:string)=>status==='metadata'?'Checking files':status==='completed'?'Completed':status==='downloading'?'Downloading':status==='paused'?'Paused':status==='rejected'?'Rejected':status
  const call = async (path:string,method='GET',data?:object,signal?:AbortSignal)=>{
    let response:Response
@@ -215,12 +223,14 @@
    applySubtitleSelection(playerVideo,index)
  }
  const selectCaptionTrack=(value:string)=>{
-   const index=Number(value)
+   const index=value==='none'?-1:Number(value)
    if(!Number.isInteger(index)||index<-1||index>=playbackTracks.length)return
-   selectedSubtitle=index
-   ccEnabled=index>=0
+   const track=playbackTracks[index]
+   playbackPreferences={...playbackPreferences,caption:track?{path:track.path,language:track.language,label:track.label}:null}
+   if(selected)savePlaybackPreferences(selected.hash,playbackPreferences)
    syncSubtitleTracks()
  }
+ $effect(()=>{if(playbackTracks.length)syncSubtitleTracks()})
  const isCurrentMKV=(attempt:MKVAttempt)=>mkvAttempt===attempt&&selected?.hash===attempt.hash&&selectedPlayback.video?.path===attempt.path
  const loadMKVStatus=async(attempt:MKVAttempt,prepare=false)=>{
    if(attempt.pending||!isCurrentMKV(attempt))return
@@ -327,12 +337,18 @@
  $effect(()=>{
   const list=getNativeAudioTracks(playerVideo)
   const options=audioOptions
+  const restoreIndex=options.findIndex(track=>track.index===savedAudio?.index)
   canSelectNativeAudio=false
   nativeAudioIndex=null
   if(!list||activeCompatibleStream||options.length<2)return
+  let restorePending=restoreIndex>=0
   const sync=()=>{
    const complete=list.length===options.length
    canSelectNativeAudio=complete
+   if(complete&&restorePending){
+    restorePending=false
+    for(let i=0;i<list.length;i++)list[i].enabled=i===restoreIndex
+   }
    nativeAudioIndex=complete?options[Array.from(list).findIndex(track=>track.enabled)]?.index??null:null
   }
   const events=['addtrack','removetrack','change']
@@ -345,6 +361,10 @@
   const ordinal=audioOptions.findIndex(track=>track.index===index)
   if(ordinal<0||index===selectedAudioIndex)return
   const list=getNativeAudioTracks(playerVideo)
+  if(!(canSelectNativeAudio&&list?.length===audioOptions.length)&&!supportsCompatibleStream)return
+  const track=audioOptions[ordinal]
+  playbackPreferences={...playbackPreferences,audio:{index,language:track.language,title:track.title}}
+  if(selected)savePlaybackPreferences(selected.hash,playbackPreferences)
   if(canSelectNativeAudio&&list?.length===audioOptions.length){
    for(let i=0;i<list.length;i++)list[i].enabled=i===ordinal
    nativeAudioIndex=index
@@ -381,9 +401,10 @@
    if(controller.signal.aborted||audioInfoURL!==endpoint||typeof info?.present!=='boolean')return
    audioInfo=info
    const video=playerVideo
-   const needsDefaultSwitch=preferredAudio?.index!==audioOptions[0]?.index&&getNativeAudioTracks(video)?.length!==audioOptions.length
-   if((info.needsCompatibility||needsDefaultSwitch)&&supportsCompatibleStream&&!mkvStatus&&!activeCompatibleStream){
-    startCompatibleStream(undefined,!video||video.readyState<2||!video.paused)
+   const desiredAudio=savedAudio??preferredAudio
+   const needsAudioSwitch=desiredAudio?.index!==audioOptions[0]?.index&&getNativeAudioTracks(video)?.length!==audioOptions.length
+   if((info.needsCompatibility||needsAudioSwitch)&&supportsCompatibleStream&&!mkvStatus&&!activeCompatibleStream){
+    startCompatibleStream(undefined,!video||video.readyState<2||!video.paused,desiredAudio?.index)
    }
   }).catch(()=>{}).finally(()=>clearTimeout(timeout))
   return ()=>{clearTimeout(timeout);controller.abort()}
@@ -452,12 +473,14 @@
    void loadMKVStatus(attempt,true)
  }
  const openMovie=(movie:Movie,resume?:ResumeState|null)=>{
+   const focused=document.activeElement
+   playerOpener=focused instanceof HTMLElement&&focused.dataset.movieHash===movie.hash?focused:
+     Array.from(document.querySelectorAll<HTMLElement>('[data-movie-hash]')).find(control=>control.dataset.movieHash===movie.hash)??null
    playbackError=''
    playbackLoading=null
    compatibleStream=null
    playerVideo=null
-   selectedSubtitle=-1
-   ccEnabled=false
+   playbackPreferences=loadPlaybackPreferences(movie.hash)
    mkvAttempt=null
    mkvStatus=null
    closingTheater=false
@@ -468,6 +491,9 @@
      startWatchingTimer()
    }
  }
+ $effect(()=>{
+  playerDialog?.focus({preventScroll:true})
+ })
  const closeMovie=()=>{
    const video=playerVideo
    const movie=selected
@@ -481,15 +507,97 @@
    video?.pause()
    playerVideo=null
    selected=null
+   captionMenuOpen=false
+   audioMenuOpen=false
    mkvAttempt=null
    mkvStatus=null
-   selectedSubtitle=-1
-   ccEnabled=false
+   playbackPreferences={}
    playbackError=''
    playbackLoading=null
    compatibleStream=null
    resumeTarget=null
    resumeSeekPending=false
+   const opener=playerOpener
+   playerOpener=null
+   void tick().then(()=>{if(!selected&&opener?.isConnected)opener.focus({preventScroll:true})})
+ }
+ const jumpPlayback=(seconds:number)=>{
+   const video=playerVideo
+   if(!video)return
+   const position=Math.max(0,moviePosition(video)+seconds)
+   if(activeCompatibleStream){
+    if(streamDuration>0)startCompatibleStream(position)
+   }else if(Number.isFinite(video.duration)&&video.duration>0){
+    video.currentTime=Math.min(video.duration,position)
+   }
+ }
+ const handlePlayerKeys=(event:KeyboardEvent)=>{
+   if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey)return
+   const key=playerKey(event)
+   const direction=['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(key)
+   const target=document.activeElement
+   const dialog=playerDialog
+   if(!selected||!dialog||fileViewer){
+    if(!selected&&tvBrowser&&auth==='ready'&&direction&&!fileViewer&&!magnetDialog&&
+       !target?.matches('input,textarea,select,[contenteditable=true]')&&!document.querySelector('[role=alertdialog]')){
+     const controls=focusableControls(document.body)
+     const next=target instanceof HTMLElement&&controls.includes(target)
+      ?directionalControl(controls,target,key)
+      :controls.find(button=>button.matches('.movie-library-card,.queue-watch-button'))??controls[0]
+     if(next){event.preventDefault();next.focus()}
+    }
+    return
+   }
+   const back=key==='Escape'||key==='BrowserBack'||key==='GoBack'||key==='Back'||(tvBrowser&&key==='Backspace')
+   if(captionMenuOpen||audioMenuOpen){
+    if(back){event.preventDefault();captionMenuOpen=false;audioMenuOpen=false}
+    return
+   }
+   if(back){
+    event.preventDefault()
+    if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{})
+    else closeMovie()
+    return
+   }
+   const video=playerVideo
+   if(video&&(['MediaPlay','MediaPause','MediaPlayPause'].includes(key)||
+      ((target===dialog||target===video)&&(key==='Enter'||key===' ')))){
+    event.preventDefault()
+    if(event.repeat)return
+    if(key==='MediaPause'||(key!=='MediaPlay'&&!video.paused&&!video.ended))video.pause()
+    else if(activeCompatibleStream&&video.ended)startCompatibleStream(0)
+    else void video.play().catch(()=>{})
+    return
+   }
+   if(key==='MediaFastForward'||key==='MediaRewind'){
+    event.preventDefault()
+    if(!event.repeat)jumpPlayback(key==='MediaFastForward'?10:-10)
+    return
+   }
+   const scope=document.fullscreenElement??dialog
+   if(direction&&(key==='ArrowLeft'||key==='ArrowRight')){
+    if(target===video||(tvBrowser&&target?.matches('.cinema-stream-seek'))){
+     event.preventDefault()
+     if(!event.repeat)jumpPlayback(key==='ArrowRight'?10:-10)
+     return
+    }
+    if(target?.matches('input[type=range]'))return
+   }
+   if(!direction&&key!=='Tab')return
+   const controls=focusableControls(scope)
+   if(!controls.length)return
+   const current=target instanceof HTMLElement?controls.indexOf(target):-1
+   if(key==='Tab'){
+    if(current<0||(event.shiftKey?current===0:current===controls.length-1)){
+     event.preventDefault()
+     controls[event.shiftKey?controls.length-1:0].focus()
+    }
+    return
+   }
+   const next=current>=0?directionalControl(controls,controls[current],key)
+    :controls.find(element=>element.matches('.cinema-stream-controls button,.cinema-video'))??controls[0]
+   event.preventDefault()
+   next?.focus()
  }
  const closeFileViewer=()=>{
    fileViewer=null
@@ -703,12 +811,8 @@
  }
  onMount(()=>{
    const handleBack=()=>{page=window.location.pathname==='/settings'?'settings':window.location.pathname==='/downloader'?'downloader':'home';if(page==='settings'||page==='downloader')void loadSettings();if(page==='settings')void loadSessions();if(page==='downloader'&&!cleanupBusy)void scanLeftovers()}
-   // Escape dismisses the theater; the Files dialog handles this via Dialog.Root.
-   const handleEscape=(event:KeyboardEvent)=>{
-     if(event.key==='Escape'&&selected&&!fileViewer)closeMovie()
-   }
    window.addEventListener('popstate',handleBack)
-   window.addEventListener('keydown',handleEscape)
+   window.addEventListener('keydown',handlePlayerKeys)
    checkAuth()
    const updaterPoll=setInterval(()=>{
      if(page==='settings'&&auth==='ready')void loadUpdateInfo(true)
@@ -730,7 +834,7 @@
    const cleanupPoll=setInterval(()=>{
      if(page==='downloader'&&auth==='ready'&&!cleanupBusy&&!document.hidden)void scanLeftovers()
    },10000)
-   return ()=>{live?.close();stopWatchingTimer();clearInterval(updaterPoll);clearInterval(fileInspectionPoll);clearInterval(mkvPlaybackPoll);clearInterval(sessionsPoll);clearInterval(cleanupPoll);window.removeEventListener('popstate',handleBack);window.removeEventListener('keydown',handleEscape)}
+   return ()=>{live?.close();stopWatchingTimer();clearInterval(updaterPoll);clearInterval(fileInspectionPoll);clearInterval(mkvPlaybackPoll);clearInterval(sessionsPoll);clearInterval(cleanupPoll);window.removeEventListener('popstate',handleBack);window.removeEventListener('keydown',handlePlayerKeys)}
  })
  const authenticate=async()=>{
    error=''
@@ -959,7 +1063,7 @@
      {:else if libraryView.movies.length}
       <div class="movie-library-grid">
        {#each libraryView.movies as movie (movie.hash)}
-        <button type="button" class="movie-library-card" title={'Play '+movie.title} onclick={()=>openMovie(movie)}>
+        <button type="button" class="movie-library-card" data-movie-hash={movie.hash} title={'Play '+movie.title} onclick={()=>openMovie(movie)}>
          <div class="movie-library-poster">
           {#if movie.poster}
            <img src={poster(movie.poster)} alt={'Poster for '+movie.title} loading="lazy"/>
@@ -1295,7 +1399,7 @@
             </Tooltip.Root>
            {/if}
            {#if m.status==='completed'}
-            <Button variant="outline" size="sm" class="queue-watch-button" onclick={()=>openMovie(m)}><MonitorPlay size={15}/><span>Watch</span></Button>
+            <Button variant="outline" size="sm" class="queue-watch-button" data-movie-hash={m.hash} onclick={()=>openMovie(m)}><MonitorPlay size={15}/><span>Watch</span></Button>
            {/if}
            <Button variant="outline" size="sm" class="queue-files-button" onclick={()=>showFiles(m)} aria-label={'View files for '+m.title}><Files size={15}/><span>Files</span></Button>
            <Tooltip.Root>
@@ -1419,8 +1523,8 @@
   </Dialog.Root>
  {/if}
  {#if selected}
-  <div class="modal-backdrop cinema-player-backdrop" role="presentation">
-   <div class="cinema-player-modal" role="dialog" aria-modal="true" aria-label={'Watch '+selected.title}>
+  <div class="modal-backdrop cinema-player-backdrop" class:cinema-player-tv={tvBrowser} role="presentation">
+   <div class="cinema-player-modal" bind:this={playerDialog} tabindex="-1" role="dialog" aria-modal="true" aria-label={'Watch '+selected.title}>
     <header class="cinema-player-heading">
      <div class="player-title-group">
       <h2>{selected.title}</h2>
@@ -1439,6 +1543,7 @@
         bind:muted={playbackMuted}
         use:releaseVideo
         class="cinema-video"
+        tabindex={activeCompatibleStream?-1:0}
         controls={!activeCompatibleStream}
         autoplay={activeCompatibleStream?.play??true}
         playsinline
@@ -1505,6 +1610,7 @@
        {#if showVideo&&playbackTracks.length}
         <Select.Root
          type="single"
+         bind:open={captionMenuOpen}
          value={selectedSubtitle>=0?String(selectedSubtitle):'none'}
          onValueChange={(value:string)=>{if(value!==undefined&&value!==null)selectCaptionTrack(value)}}
         >
@@ -1514,7 +1620,7 @@
            <Select.Value>{selectedSubtitle>=0?(playbackTracks[selectedSubtitle]?.label||'Subtitles'):'None'}</Select.Value>
           </span>
          </Select.Trigger>
-         <Select.Content class="cinema-caption-menu">
+         <Select.Content class={'cinema-caption-menu'+(tvBrowser?' cinema-track-menu-tv':'')}>
           <Select.Item value="none">None</Select.Item>
           {#each playbackTracks as sub,i (sub.path)}
            <Select.Item value={String(i)}>{sub.label}</Select.Item>
@@ -1523,14 +1629,14 @@
         </Select.Root>
        {/if}
        {#if showVideo&&audioOptions.length>1&&(supportsCompatibleStream||canSelectNativeAudio)}
-        <Select.Root type="single" value={String(selectedAudioIndex??preferredAudio?.index)} onValueChange={selectAudioTrack}>
+        <Select.Root type="single" bind:open={audioMenuOpen} value={String(selectedAudioIndex??preferredAudio?.index)} onValueChange={selectAudioTrack}>
          <Select.Trigger class="cinema-audio-select" size="sm" aria-label="Audio track">
           <span class="cinema-caption-face">
            <Volume2 size={14}/>
            <Select.Value>{audioOptions.find(track=>track.index===selectedAudioIndex)?.label||'Audio'}</Select.Value>
           </span>
          </Select.Trigger>
-         <Select.Content class="cinema-caption-menu">
+         <Select.Content class={'cinema-caption-menu'+(tvBrowser?' cinema-track-menu-tv':'')}>
           {#each audioOptions as track (track.index)}
            <Select.Item value={String(track.index)}>{track.label}</Select.Item>
           {/each}

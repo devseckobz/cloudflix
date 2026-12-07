@@ -25,6 +25,7 @@
  import {findPlayback,mediaURL,saveMedia} from './lib/media.js'
  import {createVersionReloadMonitor} from './lib/version-reload.js'
  import {applySubtitleSelection} from './lib/subtitles.js'
+ import CompatibilityControls from './lib/components/CompatibilityControls.svelte'
  import {copyToClipboard} from './lib/clipboard.js'
  import {browserLabel,clientDetail,describeSession} from './lib/user-agent.js'
  import { Film, House, Download, Search, Pause, Play, Trash2, HardDrive, HardDriveDownload, Database, Settings, LogOut, Plus, X, CheckCircle2, Shield, Clapperboard, AlertCircle, Star, ChevronLeft, ChevronRight, Maximize2, MonitorPlay, MonitorSmartphone, Users, RefreshCw, ArrowUpCircle, Files, Copy, DownloadCloud, Subtitles } from '@lucide/svelte'
@@ -58,10 +59,12 @@
  let fileViewerError = $state('')
  let fileInspectionPolling=false
  let playerVideo = $state<HTMLVideoElement|null>(null)
+ let playbackVolume = $state(1)
+ let playbackMuted = $state(false)
  let playbackError = $state('')
- let compatibleStream = $state<{path:string,attempt:number}|null>(null)
+ let compatibleStream = $state<{path:string,attempt:number,start:number,duration:number,play:boolean}|null>(null)
  const supportsCompatibleStream = typeof navigator!=='undefined'&&/(?:Chrome|Chromium)\//i.test(navigator.userAgent)&&!/(?:iPhone|iPad|iPod)/i.test(navigator.userAgent)
- let audioInfo = $state<{present:boolean,needsCompatibility:boolean}|null>(null)
+ let audioInfo = $state<{present:boolean,needsCompatibility:boolean,duration?:number}|null>(null)
  let mkvStatus = $state<MKVStatus|null>(null)
  type MKVAttempt = {hash:string,path:string,pending:boolean,restarted:boolean}
  let mkvAttempt:MKVAttempt|null=null
@@ -145,12 +148,13 @@
  const selectedPlayback = $derived(selected?findPlayback(selected.files):{video:null,subtitles:[]})
  const selectedIsMKV = $derived(Boolean(selectedPlayback.video?.path.toLowerCase().endsWith('.mkv')))
  const activeCompatibleStream = $derived(compatibleStream?.path===selectedPlayback.video?.path?compatibleStream:null)
+ const streamDuration = $derived(audioInfo?.duration||activeCompatibleStream?.duration||0)
  const audioInfoURL = $derived(selected?.status==='completed'&&selectedPlayback.video
    ?'playback/'+encodeURIComponent(selected.hash)+'/audio?path='+encodeURIComponent(selectedPlayback.video.path)
    :'')
  const playbackVideoURL = $derived(selected&&selectedPlayback.video
    ?(activeCompatibleStream
-     ?'/api/playback/'+encodeURIComponent(selected.hash)+'/stream?path='+encodeURIComponent(selectedPlayback.video.path)+'&attempt='+activeCompatibleStream.attempt
+     ?'/api/playback/'+encodeURIComponent(selected.hash)+'/stream?path='+encodeURIComponent(selectedPlayback.video.path)+'&start='+activeCompatibleStream.start+'&attempt='+activeCompatibleStream.attempt
      :(selectedIsMKV&&mkvStatus?.videoURL)||mediaURL(selected.hash,selectedPlayback.video.path))
    :'')
  const showVideo = $derived(!selectedIsMKV||!mkvStatus||mkvStatus.state==='ready')
@@ -187,7 +191,18 @@
  // Captions are chosen from one dropdown whose first option is "None", so the
  // control reads as a single value instead of a toggle plus a language grid.
  // A YTS release can carry 31 languages; as chips that was an unreadable wall.
- const syncSubtitleTracks=()=>{
+ const syncSubtitleTracks=(event?:Event)=>{
+   const start=activeCompatibleStream?.start??0
+   const track=(event?.currentTarget as HTMLTrackElement|null)?.track
+   if(start>0&&track?.cues){
+     for(const cue of Array.from(track.cues)){
+       if(cue.endTime<=start)track.removeCue(cue)
+       else{
+         cue.startTime=Math.max(0,cue.startTime-start)
+         cue.endTime-=start
+       }
+     }
+   }
    const index=selectedSubtitle
    applySubtitleSelection(playerVideo,index)
  }
@@ -234,12 +249,13 @@
  const postWatching=async(hash:string,position:number)=>{
   try{await call('session/watching','POST',{hash,position:Math.max(0,Number(position)||0)})}catch{}
  }
+ const moviePosition=(video:HTMLVideoElement|null)=>(activeCompatibleStream?.start??0)+(video?.currentTime??0)
  const saveProgressNow=()=>{
   const video=playerVideo
   const movie=selected
   if(closingTheater||!video||!movie||movie.status!=='completed')return
   if(video.readyState<1||!Number.isFinite(video.currentTime)||video.currentTime<=0)return
-  void postWatching(movie.hash,video.currentTime)
+  void postWatching(movie.hash,moviePosition(video))
  }
  const startWatchingTimer=()=>{
   stopWatchingTimer()
@@ -275,7 +291,7 @@
  const handleMetadata=()=>{
   syncSubtitleTracks()
   playbackError=''
-  void applyResumeSeek()
+  if(!activeCompatibleStream)void applyResumeSeek()
  }
  const handlePause=()=>{if(!closingTheater)saveProgressNow()}
  const handlePlaybackError=(event:Event)=>{
@@ -286,11 +302,23 @@
       ?'This browser could not play the original MKV.'
       :'Your browser could not play this video.'
  }
- const startCompatibleStream=()=>{
+ const startCompatibleStream=(position?:number,play=true)=>{
   const path=selectedPlayback.video?.path
   if(!path)return
+  const prior=activeCompatibleStream
+  const nativeDuration=prior?0:playerVideo?.duration??0
+  const duration=streamDuration||(Number.isFinite(nativeDuration)?nativeDuration:0)
+  const elapsed=moviePosition(playerVideo)
+  // Keep the fast remux path when the original has only just started.
+  const current=!prior&&elapsed<1?0:elapsed
+  const requested=position??(resumeSeekPending&&resumeTarget?.hash===selected?.hash
+    ?resumeTarget?.position??0:current)
+  const bounded=Math.max(0,duration>0?Math.min(requested,duration-0.25):requested)
+  const start=Number.isFinite(bounded)?Math.floor(bounded*1000)/1000:0
+  resumeSeekPending=false
+  resumeTarget=null
   playbackError=''
-  compatibleStream={path,attempt:(activeCompatibleStream?.attempt??0)+1}
+  compatibleStream={path,attempt:(prior?.attempt??0)+1,start,duration,play}
  }
  $effect(()=>{
   const endpoint=audioInfoURL
@@ -301,10 +329,10 @@
   void call(endpoint,'GET',undefined,controller.signal).then(info=>{
    if(controller.signal.aborted||audioInfoURL!==endpoint||typeof info?.present!=='boolean')return
    audioInfo=info
-   // The original starts while inspection runs. Leave an already-seeked
-   // player in place and let the viewer switch it from the toolbar.
-   if(info.needsCompatibility&&supportsCompatibleStream&&!mkvStatus&&!activeCompatibleStream&&
-      !resumeSeekPending&&(playerVideo?.currentTime??0)<2)startCompatibleStream()
+   if(info.needsCompatibility&&supportsCompatibleStream&&!mkvStatus&&!activeCompatibleStream){
+    const video=playerVideo
+    startCompatibleStream(undefined,!video||video.readyState<2||!video.paused)
+   }
   }).catch(()=>{}).finally(()=>clearTimeout(timeout))
   return ()=>{clearTimeout(timeout);controller.abort()}
  })
@@ -358,8 +386,9 @@
  const prepareMKV=(movie:Movie)=>{
    const file=findPlayback(movie.files).video
    if(!file||!file.path.toLowerCase().endsWith('.mkv'))return
-   if(playerVideo&&playerVideo.currentTime>0){
-     resumeTarget={hash:movie.hash,position:playerVideo.currentTime}
+   const position=moviePosition(playerVideo)
+   if(position>0){
+     resumeTarget={hash:movie.hash,position}
      resumeSeekPending=true
    }
    playbackError=''
@@ -455,9 +484,12 @@
    const video=playerVideo
    if(!video)return
    try{
-     if(video.requestFullscreen)await video.requestFullscreen()
+     const frame=activeCompatibleStream?video.closest('.cinema-video-frame'):null
+     const target=frame??video
+     if(frame&&document.fullscreenElement===frame)await document.exitFullscreen()
+     else if(target.requestFullscreen)await target.requestFullscreen()
      else (video as HTMLVideoElement & {webkitEnterFullscreen?:()=>void}).webkitEnterFullscreen?.()
-   }catch{playbackError='Fullscreen is unavailable in this browser. You can also use the video controls.'}
+   }catch{playbackError='Fullscreen is unavailable in this browser.'}
  }
  let updateCheckGeneration=0
  const loadUpdateInfo=async(quiet=false)=>{
@@ -585,8 +617,8 @@
    if(selected){
      const becameComplete=selected.status!=='completed'
      const current=movies.find(m=>m.hash===selected?.hash)||null
-     if(current?.converted && !selected.converted && playerVideo && playerVideo.currentTime>0){
-       resumeTarget={hash:current.hash,position:playerVideo.currentTime}
+     if(current?.converted && !selected.converted && moviePosition(playerVideo)>0){
+       resumeTarget={hash:current.hash,position:moviePosition(playerVideo)}
        resumeSeekPending=true
      }
      if(current!==selected)selected=current
@@ -1348,10 +1380,12 @@
        <!-- svelte-ignore a11y_media_has_caption (Movie subtitles are attached when supplied by the download or conversion.) -->
        <video
         bind:this={playerVideo}
+        bind:volume={playbackVolume}
+        bind:muted={playbackMuted}
         use:releaseVideo
         class="cinema-video"
-        controls
-        autoplay
+        controls={!activeCompatibleStream}
+        autoplay={activeCompatibleStream?.play??true}
         playsinline
         preload="metadata"
         src={playbackVideoURL}
@@ -1367,6 +1401,10 @@
         Your browser does not support HTML5 video.
        </video>
       {/key}
+      {#if activeCompatibleStream}
+       <CompatibilityControls video={playerVideo} start={activeCompatibleStream.start} duration={streamDuration} formatTime={formatPosition}
+        onseek={startCompatibleStream} onfullscreen={enterFullscreen}/>
+      {/if}
      </div>
      {:else}
      <div class="cinema-player-preparing" role="status">
@@ -1386,7 +1424,7 @@
      <div class="cinema-player-toolbar">
       <div class="cinema-player-hint">
        {#if activeCompatibleStream}
-        <span>Compatibility stream · Limited seeking</span>
+        <span>Compatibility stream</span>
        {:else}
         <span>{formatBytes(selectedPlayback.video.size)}</span>
        {/if}
@@ -1418,7 +1456,7 @@
         </Select.Root>
        {/if}
        {#if supportsCompatibleStream&&!mkvStatus&&(!activeCompatibleStream||playbackError)&&(audioInfo?.present!==false||playbackError)}
-        <Button variant="outline" size="sm" class="cinema-convert-button" onclick={startCompatibleStream}>{activeCompatibleStream?'Retry stream':playbackError?'Play compatible stream':'Fix audio'}</Button>
+        <Button variant="outline" size="sm" class="cinema-convert-button" onclick={()=>startCompatibleStream()}>{activeCompatibleStream?'Retry stream':playbackError?'Play compatible stream':'Fix audio'}</Button>
        {/if}
        {#if selectedIsMKV&&!mkvStatus}
         <Button variant="outline" size="sm" class="cinema-convert-button" onclick={()=>selected&&prepareMKV(selected)}>Convert to MP4</Button>
@@ -1431,7 +1469,7 @@
         </Tooltip.Trigger>
         <Tooltip.Content>Save the original file to this device</Tooltip.Content>
        </Tooltip.Root>
-       {#if showVideo}
+       {#if showVideo&&!activeCompatibleStream}
        <Tooltip.Root>
         <Tooltip.Trigger>
          {#snippet child({ props })}

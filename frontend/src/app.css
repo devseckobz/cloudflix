@@ -1520,6 +1520,15 @@
   line-height: 0;
   background: #000;
 }
+.cinema-video-frame:fullscreen {
+  display: flex;
+  flex-direction: column;
+}
+.cinema-video-frame:fullscreen .cinema-video {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
 .cinema-video {
   display: block;
   width: 100%;

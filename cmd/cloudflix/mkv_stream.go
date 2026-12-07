@@ -3,6 +3,7 @@ package main
 import (
  "context"
  "io"
+ "math"
  "net/http"
  "strconv"
  "time"
@@ -22,6 +23,15 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
   fail(w,http.StatusForbidden,"Open the compatibility stream from Cloudflix.")
   return
  }
+ var start float64
+ if raw:=r.URL.Query().Get("start");raw!=""{
+  var err error
+  start,err=strconv.ParseFloat(raw,64)
+  if err!=nil || !(start>=0) || math.IsInf(start,0){
+   fail(w,http.StatusBadRequest,"Invalid playback position.")
+   return
+  }
+ }
  source,err:=a.verifiedVideoSource(r.PathValue("hash"),r.URL.Query().Get("path"))
  if err!=nil{fail(w,http.StatusNotFound,err.Error());return}
  defer source.Close()
@@ -31,10 +41,15 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
  }
 
  if a.playback==nil{fail(w,http.StatusServiceUnavailable,"The media converter is unavailable.");return}
+ // A seek replaces the <video> source. Give its previous request time to
+ // release the encoder while the browser closes the connection.
+ wait:=time.NewTimer(2*time.Second)
+ defer wait.Stop()
  select{
  case a.playback.slot<-struct{}{}:
   defer func(){<-a.playback.slot}()
- default:
+ case <-r.Context().Done():return
+ case <-wait.C:
   fail(w,http.StatusServiceUnavailable,"The media converter is busy. Try again shortly.")
   return
  }
@@ -46,6 +61,10 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
  parsed,err:=probeVideo(probeCtx,ffprobe,source)
  stopProbe()
  if err!=nil{fail(w,http.StatusUnprocessableEntity,err.Error());return}
+ if start>0 && start>=parsed.durationSeconds(){
+  fail(w,http.StatusBadRequest,"Playback position is outside the video.")
+  return
+ }
 
  var video *ffStream
  for i:=range parsed.Streams{
@@ -54,9 +73,12 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
  }
  if video==nil{fail(w,http.StatusUnprocessableEntity,"This file contains no video stream.");return}
 
- args:=[]string{"-nostdin","-v","error","-xerror","-threads",strconv.Itoa(min(2,transcodeThreads())),"-readrate","2",
-  "-i","/proc/self/fd/3","-map","0:v:0","-sn","-dn"}
- if video.browserH264(){
+ args:=[]string{"-nostdin","-v","error","-xerror","-threads",strconv.Itoa(min(2,transcodeThreads())),"-readrate","2"}
+ if start>0{args=append(args,"-ss",strconv.FormatFloat(start,'f',3,64))}
+ args=append(args,"-i","/proc/self/fd/3","-map","0:v:0","-sn","-dn")
+ // Accurate input seeks require decoding and discarding frames between the
+ // preceding keyframe and the requested position.
+ if start==0 && video.browserH264(){
   args=append(args,"-c:v","copy")
  }else{
   plan:=planTranscode(hostMemoryProfile(),video.Height,true)

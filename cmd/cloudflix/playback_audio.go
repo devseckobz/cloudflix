@@ -12,6 +12,7 @@ import (
 type playbackAudio struct{
  Present bool `json:"present"`
  NeedsCompatibility bool `json:"needsCompatibility"`
+ Duration float64 `json:"duration,omitempty"`
 }
 
 func audioForPlayback(stream *ffStream)playbackAudio{
@@ -51,5 +52,7 @@ func (a *application) playbackAudioInfo(w http.ResponseWriter,r *http.Request){
  parsed,err:=probeVideo(ctx,ffprobe,source)
  if err!=nil{fail(w,http.StatusUnprocessableEntity,err.Error());return}
  w.Header().Set("Cache-Control","no-store")
- respond(w,http.StatusOK,audioForPlayback(parsed.defaultAudio()))
+ info:=audioForPlayback(parsed.defaultAudio())
+ info.Duration=parsed.durationSeconds()
+ respond(w,http.StatusOK,info)
 }

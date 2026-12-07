@@ -82,6 +82,12 @@ type ffProbe struct{
  Streams []ffStream `json:"streams"`
  Format struct{Duration string `json:"duration"`} `json:"format"`
 }
+
+func (probe ffProbe) durationSeconds()float64{
+ seconds,err:=strconv.ParseFloat(probe.Format.Duration,64)
+ if err==nil && seconds>0 && !math.IsInf(seconds,0){return seconds}
+ return 0
+}
 var validCaptionLang=regexp.MustCompile("^[a-z]{2,3}(-[a-z]{2})?$")
 
 func newMKVManager()*mkvManager{

@@ -56,8 +56,8 @@ jobs="${CLOUDFLIX_MEDIA_JOBS:-$(getconf _NPROCESSORS_ONLN)}"
   --extra-ldflags="-L$work/prefix/lib -static" --disable-everything \
   --enable-ffmpeg --enable-ffprobe --disable-ffplay --enable-protocol=file,pipe \
   --enable-demuxer=matroska,mov,srt --enable-muxer=mp4,webvtt,matroska \
-  --enable-decoder=h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1,aac,ac3,eac3,dca,flac,mp3,opus,vorbis,pcm_s16le,pcm_s32le,pcm_f32le,pcm_f64le,subrip,ass,webvtt,movtext,wrapped_avframe \
-  --enable-parser=h264,hevc,mpeg4video,mpegvideo,vp8,vp9,av1,aac,ac3,dca,flac,mpegaudio,opus,vorbis \
+  --enable-decoder=h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1,aac,ac3,eac3,dca,truehd,mlp,alac,flac,mp3,opus,vorbis,pcm_s16le,pcm_s32le,pcm_f32le,pcm_f64le,subrip,ass,webvtt,movtext,wrapped_avframe \
+  --enable-parser=h264,hevc,mpeg4video,mpegvideo,vp8,vp9,av1,aac,ac3,dca,mlp,flac,mpegaudio,opus,vorbis \
   --enable-encoder=libx264,aac,webvtt --enable-bsf=aac_adtstoasc,extract_extradata \
   --enable-filter=buffer,buffersink,abuffer,abuffersink,format,scale,aresample,aformat,null,anull,color,sine \
   --enable-indev=lavfi

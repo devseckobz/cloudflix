@@ -2,6 +2,7 @@ package main
 
 import (
  "bytes"
+ "errors"
  "io"
  "net/http"
  "os"
@@ -105,20 +106,13 @@ func serveMediaFile(w http.ResponseWriter, r *http.Request, root *os.Root, name 
  serveVideoBody(w,r,stat.Name(),stat.Size(),stat.ModTime(),file)
 }
 
-// A completed torrent is required before media streams or subtitle files can
-// be requested. File paths must also appear in that torrent's metadata.
-func (a *application) streamMedia(w http.ResponseWriter,r *http.Request) {
- hash:=r.PathValue("hash")
- requested:=r.URL.Query().Get("path")
- if !mediaHashPattern.MatchString(hash) || requested=="" || len(requested)>4096 {
-  fail(w,http.StatusBadRequest,"invalid media request")
-  return
- }
+// File paths must belong to a verified torrent or its published library entry.
+func (a *application) verifiedMediaLocation(hash,requested string)(dir,name string,valid bool){
  e:=a.engine
  e.mu.Lock()
+ defer e.mu.Unlock()
  item:=e.entries[hash]
- valid:=false
- dir,name:=e.downloads,requested
+ dir,name=e.downloads,requested
  if item!=nil && item.library!=nil{
   if file,ok:=item.library.file(requested);ok{
    valid=true
@@ -129,7 +123,36 @@ func (a *application) streamMedia(w http.ResponseWriter,r *http.Request) {
   // range request while holding the engine mutex, stalling concurrent seeks.
   valid=e.fileVerifiedLocked(item,item.torrent,requested)
  }
- e.mu.Unlock()
+ return dir,name,valid
+}
+
+func (a *application) verifiedVideoSource(hash,path string)(*os.File,error){
+ if !mediaHashPattern.MatchString(hash) || len(path)>4096 || !allowedMediaPath(path) || !isMovieVideo(path){
+  return nil,errors.New("invalid video request")
+ }
+ dir,name,valid:=a.verifiedMediaLocation(hash,path)
+ if !valid{return nil,errors.New("video is unavailable until download verification")}
+ root,err:=os.OpenRoot(dir)
+ if err!=nil{return nil,errors.New("movie storage unavailable")}
+ defer root.Close()
+ file,err:=root.Open(filepath.FromSlash(name))
+ if err!=nil{return nil,errors.New("video file is unavailable")}
+ info,err:=file.Stat()
+ if err!=nil || !info.Mode().IsRegular() || info.Size()<=0{
+  file.Close()
+  return nil,errors.New("video file is invalid")
+ }
+ return file,nil
+}
+
+func (a *application) streamMedia(w http.ResponseWriter,r *http.Request) {
+ hash:=r.PathValue("hash")
+ requested:=r.URL.Query().Get("path")
+ if !mediaHashPattern.MatchString(hash) || requested=="" || len(requested)>4096 {
+  fail(w,http.StatusBadRequest,"invalid media request")
+  return
+ }
+ dir,name,valid:=a.verifiedMediaLocation(hash,requested)
  if !valid {
   fail(w,http.StatusNotFound,"media unavailable until the download completes")
   return

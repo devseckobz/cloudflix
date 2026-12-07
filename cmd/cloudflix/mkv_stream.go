@@ -5,7 +5,6 @@ import (
  "io"
  "net/http"
  "strconv"
- "strings"
  "time"
 
  "github.com/devseckobz/cloudflix/internal/mediatools"
@@ -23,9 +22,13 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
   fail(w,http.StatusForbidden,"Open the compatibility stream from Cloudflix.")
   return
  }
- source,err:=a.validatedMKVSource(r.PathValue("hash"),r.URL.Query().Get("path"))
+ source,err:=a.verifiedVideoSource(r.PathValue("hash"),r.URL.Query().Get("path"))
  if err!=nil{fail(w,http.StatusNotFound,err.Error());return}
  defer source.Close()
+ if info,err:=source.Stat();err!=nil || info.Size()>maxMKVFileSize{
+  fail(w,http.StatusUnprocessableEntity,"The video exceeds the compatibility streaming limit.")
+  return
+ }
 
  if a.playback==nil{fail(w,http.StatusServiceUnavailable,"The media converter is unavailable.");return}
  select{
@@ -40,20 +43,19 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
  ffprobe,err:=mediatools.Resolve(a.dataDir,"ffprobe")
  if err!=nil{fail(w,http.StatusServiceUnavailable,"Built-in video inspection is unavailable.");return}
  probeCtx,stopProbe:=context.WithTimeout(r.Context(),15*time.Second)
- parsed,err:=probeMKV(probeCtx,ffprobe,source)
+ parsed,err:=probeVideo(probeCtx,ffprobe,source)
  stopProbe()
  if err!=nil{fail(w,http.StatusUnprocessableEntity,err.Error());return}
 
- var video,audio *ffStream
+ var video *ffStream
  for i:=range parsed.Streams{
   stream:=&parsed.Streams[i]
-  if video==nil && stream.CodecType=="video"{video=stream}
-  if audio==nil && stream.CodecType=="audio"{audio=stream}
+  if stream.CodecType=="video"{video=stream;break}
  }
- if video==nil{fail(w,http.StatusUnprocessableEntity,"This MKV contains no video stream.");return}
+ if video==nil{fail(w,http.StatusUnprocessableEntity,"This file contains no video stream.");return}
 
  args:=[]string{"-nostdin","-v","error","-xerror","-threads",strconv.Itoa(min(2,transcodeThreads())),"-readrate","2",
-  "-i","/proc/self/fd/3","-map","0:v:0","-map","0:a:0?","-sn","-dn"}
+  "-i","/proc/self/fd/3","-map","0:v:0","-sn","-dn"}
  if video.browserH264(){
   args=append(args,"-c:v","copy")
  }else{
@@ -63,16 +65,12 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
    "-c:v","libx264","-preset","ultrafast","-tune","zerolatency","-crf","23","-maxrate","3M","-bufsize","3M",
    "-pix_fmt","yuv420p","-threads",strconv.Itoa(plan.Threads))
  }
- if audio==nil || strings.EqualFold(audio.CodecName,"aac"){
-  args=append(args,"-c:a","copy")
- }else{
-  args=append(args,"-c:a","aac","-b:a","128k")
- }
+ args=compatibilityAudioArgs(args,parsed.defaultAudio(),false)
  args=append(args,"-movflags",playbackMovflags(""),"-frag_duration","1000000","-flush_packets","1","-f","mp4","pipe:1")
  ctx,cancel:=context.WithTimeout(r.Context(),3*time.Hour)
  defer cancel()
  cmd,err:=mkvCommand(ctx,ffmpeg,source,args...)
- if err!=nil{fail(w,http.StatusUnprocessableEntity,"Unable to read the MKV.");return}
+ if err!=nil{fail(w,http.StatusUnprocessableEntity,"Unable to read the video.");return}
  output,err:=cmd.StdoutPipe()
  if err!=nil{fail(w,http.StatusInternalServerError,"Unable to open the video stream.");return}
  if err:=cmd.Start();err!=nil{output.Close();fail(w,http.StatusInternalServerError,"Unable to start the video stream.");return}
@@ -91,7 +89,7 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
  runErr:=cmd.Wait()
  if r.Context().Err()!=nil{return}
  if n==0 && copyErr==nil{
-  fail(w,http.StatusUnprocessableEntity,"Unable to stream this MKV. Download it or convert it to MP4.")
+  fail(w,http.StatusUnprocessableEntity,"Unable to open the compatibility stream.")
  }else if copyErr!=nil || runErr!=nil{
   // End a failed stream without a clean HTTP EOF so the player can show retry.
   panic(http.ErrAbortHandler)

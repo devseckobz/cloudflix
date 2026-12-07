@@ -59,8 +59,9 @@
  let fileInspectionPolling=false
  let playerVideo = $state<HTMLVideoElement|null>(null)
  let playbackError = $state('')
- let mkvStreamAttempt = $state(0)
- const supportsMKVStream = typeof navigator!=='undefined'&&/(?:Chrome|Chromium)\//i.test(navigator.userAgent)&&!/(?:iPhone|iPad|iPod)/i.test(navigator.userAgent)
+ let compatibleStream = $state<{path:string,attempt:number}|null>(null)
+ const supportsCompatibleStream = typeof navigator!=='undefined'&&/(?:Chrome|Chromium)\//i.test(navigator.userAgent)&&!/(?:iPhone|iPad|iPod)/i.test(navigator.userAgent)
+ let audioInfo = $state<{present:boolean,needsCompatibility:boolean}|null>(null)
  let mkvStatus = $state<MKVStatus|null>(null)
  type MKVAttempt = {hash:string,path:string,pending:boolean,restarted:boolean}
  let mkvAttempt:MKVAttempt|null=null
@@ -143,9 +144,13 @@
  const queueItems = $derived(movies.filter(m=>queueFilter==='all'||(queueFilter==='active'&&m.status!=='completed'&&m.status!=='rejected')||(queueFilter==='completed'&&m.status==='completed')))
  const selectedPlayback = $derived(selected?findPlayback(selected.files):{video:null,subtitles:[]})
  const selectedIsMKV = $derived(Boolean(selectedPlayback.video?.path.toLowerCase().endsWith('.mkv')))
+ const activeCompatibleStream = $derived(compatibleStream?.path===selectedPlayback.video?.path?compatibleStream:null)
+ const audioInfoURL = $derived(selected?.status==='completed'&&selectedPlayback.video
+   ?'playback/'+encodeURIComponent(selected.hash)+'/audio?path='+encodeURIComponent(selectedPlayback.video.path)
+   :'')
  const playbackVideoURL = $derived(selected&&selectedPlayback.video
-   ?(selectedIsMKV&&mkvStreamAttempt
-     ?'/api/playback/'+encodeURIComponent(selected.hash)+'/stream?path='+encodeURIComponent(selectedPlayback.video.path)+'&attempt='+mkvStreamAttempt
+   ?(activeCompatibleStream
+     ?'/api/playback/'+encodeURIComponent(selected.hash)+'/stream?path='+encodeURIComponent(selectedPlayback.video.path)+'&attempt='+activeCompatibleStream.attempt
      :(selectedIsMKV&&mkvStatus?.videoURL)||mediaURL(selected.hash,selectedPlayback.video.path))
    :'')
  const showVideo = $derived(!selectedIsMKV||!mkvStatus||mkvStatus.state==='ready')
@@ -275,16 +280,34 @@
  const handlePause=()=>{if(!closingTheater)saveProgressNow()}
  const handlePlaybackError=(event:Event)=>{
   if(event.currentTarget!==playerVideo)return
-  playbackError=selectedIsMKV&&mkvStreamAttempt
-    ?'The compatibility stream could not play. Try again, download the file, or convert it to MP4.'
+  playbackError=activeCompatibleStream
+    ?'The compatibility stream could not play. Try again or download the file.'
     :selectedIsMKV&&!mkvStatus
       ?'This browser could not play the original MKV.'
       :'Your browser could not play this video.'
  }
- const startMKVStream=()=>{
+ const startCompatibleStream=()=>{
+  const path=selectedPlayback.video?.path
+  if(!path)return
   playbackError=''
-  mkvStreamAttempt++
+  compatibleStream={path,attempt:(activeCompatibleStream?.attempt??0)+1}
  }
+ $effect(()=>{
+  const endpoint=audioInfoURL
+  audioInfo=null
+  if(!endpoint)return
+  const controller=new AbortController()
+  const timeout=setTimeout(()=>controller.abort(),5000)
+  void call(endpoint,'GET',undefined,controller.signal).then(info=>{
+   if(controller.signal.aborted||audioInfoURL!==endpoint||typeof info?.present!=='boolean')return
+   audioInfo=info
+   // The original starts while inspection runs. Leave an already-seeked
+   // player in place and let the viewer switch it from the toolbar.
+   if(info.needsCompatibility&&supportsCompatibleStream&&!mkvStatus&&!activeCompatibleStream&&
+      !resumeSeekPending&&(playerVideo?.currentTime??0)<2)startCompatibleStream()
+  }).catch(()=>{}).finally(()=>clearTimeout(timeout))
+  return ()=>{clearTimeout(timeout);controller.abort()}
+ })
  const releaseVideo=(node:HTMLVideoElement)=>({
   destroy(){
    node.removeAttribute('src')
@@ -340,7 +363,7 @@
      resumeSeekPending=true
    }
    playbackError=''
-   mkvStreamAttempt=0
+   compatibleStream=null
    const attempt={hash:movie.hash,path:file.path,pending:false,restarted:false}
    mkvAttempt=attempt
    mkvStatus={state:'queued',message:'Preparing MKV playback…'}
@@ -348,7 +371,7 @@
  }
  const openMovie=(movie:Movie,resume?:ResumeState|null)=>{
    playbackError=''
-   mkvStreamAttempt=0
+   compatibleStream=null
    playerVideo=null
    selectedSubtitle=-1
    ccEnabled=false
@@ -380,7 +403,7 @@
    selectedSubtitle=-1
    ccEnabled=false
    playbackError=''
-   mkvStreamAttempt=0
+   compatibleStream=null
    resumeTarget=null
    resumeSeekPending=false
  }
@@ -1362,11 +1385,12 @@
      {#if playbackError}<p class="player-error" role="alert"><AlertCircle size={15}/>{playbackError}</p>{/if}
      <div class="cinema-player-toolbar">
       <div class="cinema-player-hint">
-       {#if selectedIsMKV&&mkvStreamAttempt}
+       {#if activeCompatibleStream}
         <span>Compatibility stream · Limited seeking</span>
        {:else}
         <span>{formatBytes(selectedPlayback.video.size)}</span>
        {/if}
+       {#if audioInfo?.present===false}<span>This file has no audio track.</span>{/if}
        {#if showVideo&&playbackTracks.length}
         <span class="player-toolbar-sep" aria-hidden="true">·</span>
         <span>{playbackTracks.length} {playbackTracks.length===1?'subtitle':'subtitles'} available</span>
@@ -1393,10 +1417,10 @@
          </Select.Content>
         </Select.Root>
        {/if}
+       {#if supportsCompatibleStream&&!mkvStatus&&(!activeCompatibleStream||playbackError)&&(audioInfo?.present!==false||playbackError)}
+        <Button variant="outline" size="sm" class="cinema-convert-button" onclick={startCompatibleStream}>{activeCompatibleStream?'Retry stream':playbackError?'Play compatible stream':'Fix audio'}</Button>
+       {/if}
        {#if selectedIsMKV&&!mkvStatus}
-        {#if supportsMKVStream&&playbackError}
-         <Button variant="outline" size="sm" class="cinema-convert-button" onclick={startMKVStream}>{mkvStreamAttempt?'Retry stream':'Play compatible stream'}</Button>
-        {/if}
         <Button variant="outline" size="sm" class="cinema-convert-button" onclick={()=>selected&&prepareMKV(selected)}>Convert to MP4</Button>
        {/if}
        <Tooltip.Root>

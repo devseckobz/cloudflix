@@ -59,14 +59,20 @@ type mkvManager struct {
  mu sync.Mutex
  jobs map[string]*mkvJob
  slot chan struct{}
+ audioProbes chan struct{}
 }
 type ffStream struct{
  Index int `json:"index"`
  CodecType string `json:"codec_type"`
  CodecName string `json:"codec_name"`
+ Profile string `json:"profile"`
+ Channels int `json:"channels"`
  PixelFormat string `json:"pix_fmt"`
  Width int `json:"width"`
  Height int `json:"height"`
+ Disposition struct{
+  Default int `json:"default"`
+ } `json:"disposition"`
  Tags struct{
   Language string `json:"language"`
   Title string `json:"title"`
@@ -79,7 +85,7 @@ type ffProbe struct{
 var validCaptionLang=regexp.MustCompile("^[a-z]{2,3}(-[a-z]{2})?$")
 
 func newMKVManager()*mkvManager{
- return &mkvManager{jobs:map[string]*mkvJob{},slot:make(chan struct{},1)}
+ return &mkvManager{jobs:map[string]*mkvJob{},slot:make(chan struct{},1),audioProbes:make(chan struct{},2)}
 }
 // transcodeThreads gives libx264 a real share of the machine without letting a
 // conversion monopolize every core: the HTTP server, the torrent client and
@@ -225,22 +231,10 @@ func (a *application) validatedMKVSource(hash,path string)(*os.File,error){
  if !validMKVPath(hash,path){
   return nil,errors.New("invalid MKV request")
  }
- e:=a.engine
- e.mu.Lock()
- item:=e.entries[hash]
- permitted:=false
- if item!=nil && item.validated && item.rejectionReason=="" && item.torrent!=nil && item.torrent.Info()!=nil{
-  permitted=e.fileVerifiedLocked(item,item.torrent,path)
- }
- e.mu.Unlock()
- if !permitted{return nil,errors.New("MKV playback is available only after download verification")}
- root,err:=os.OpenRoot(e.downloads)
- if err!=nil{return nil,errors.New("movie storage unavailable")}
- defer root.Close()
- file,err:=root.Open(filepath.FromSlash(path))
- if err!=nil{return nil,errors.New("MKV file is unavailable")}
+ file,err:=a.verifiedVideoSource(hash,path)
+ if err!=nil{return nil,err}
  stat,err:=file.Stat()
- if err!=nil||!stat.Mode().IsRegular()||stat.Size()<=0||stat.Size()>maxMKVFileSize{
+ if err!=nil||stat.Size()>maxMKVFileSize{
   file.Close()
   return nil,errors.New("MKV file is invalid or exceeds the 24 GiB playback limit")
  }
@@ -540,18 +534,38 @@ func commandFromMKV(ctx context.Context,exe string,source *os.File,args ...strin
  return output.data.Bytes(),err
 }
 
-func probeMKV(ctx context.Context,ffprobe string,source *os.File)(ffProbe,error){
+func probeVideo(ctx context.Context,ffprobe string,source *os.File)(ffProbe,error){
  var parsed ffProbe
  raw,err:=commandFromMKV(ctx,ffprobe,source,
-  "-v","error","-show_entries","stream=index,codec_type,codec_name,pix_fmt,width,height:stream_tags=language,title:format=duration",
+  "-v","error","-show_entries","stream=index,codec_type,codec_name,profile,channels,pix_fmt,width,height:stream_disposition=default:stream_tags=language,title:format=duration",
   "-of","json","-i","/proc/self/fd/3")
- if err!=nil{return parsed,errors.New("Unable to read the MKV container. Check the file's format.")}
- if json.Unmarshal(raw,&parsed)!=nil{return parsed,errors.New("The MKV stream information is invalid.")}
+ if err!=nil{return parsed,errors.New("Unable to read the video container. Check the file's format.")}
+ if json.Unmarshal(raw,&parsed)!=nil{return parsed,errors.New("The video stream information is invalid.")}
  return parsed,nil
 }
 
 func (stream ffStream) browserH264()bool{
  return strings.EqualFold(stream.CodecName,"h264") && strings.EqualFold(stream.PixelFormat,"yuv420p")
+}
+
+func (parsed ffProbe) defaultAudio()*ffStream{
+ var first *ffStream
+ for i:=range parsed.Streams{
+  stream:=&parsed.Streams[i]
+  if stream.CodecType!="audio"{continue}
+  if stream.Disposition.Default!=0{return stream}
+  if first==nil{first=stream}
+ }
+ return first
+}
+
+func compatibilityAudioArgs(args []string,audio *ffStream,copyAAC bool)[]string{
+ if audio==nil{return args}
+ args=append(args,"-map","0:"+strconv.Itoa(audio.Index))
+ if copyAAC && strings.EqualFold(audio.CodecName,"aac") && strings.EqualFold(audio.Profile,"LC") && audio.Channels>0 && audio.Channels<=2{
+  return append(args,"-c:a","copy")
+ }
+ return append(args,"-c:a","aac","-profile:a","aac_low","-ac","2","-b:a","160k")
 }
 
 func (a *application) convertMKVVideo(ctx context.Context,ffmpeg string,source *os.File,job *mkvJob,duration string,args ...string)error{
@@ -663,7 +677,7 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
   }
   limit=int64(min(uint64(limit),min(storage.Available,free)-(8<<20)))
  }
- parsed,err:=probeMKV(ctx,ffprobe,source)
+ parsed,err:=probeVideo(ctx,ffprobe,source)
  if err!=nil{
   a.updateMKVJob(job,"error",err.Error())
   return
@@ -672,11 +686,10 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
  // Compatible H.264/AAC streams can be remuxed quickly without re-encoding.
  // HEVC, 10-bit H.264, and other codecs are converted to H.264/AAC.
  copyVideo:=false
- copyAudio:=false
  sawVideo:=false
- sawAudio:=false
  sourceHeight:=0
  var mappedStreams []int
+ audio:=parsed.defaultAudio()
  omittedTimedStreams:=false
  for _,stream:=range parsed.Streams{
   if stream.CodecType=="video" && !sawVideo{
@@ -684,21 +697,18 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
    sourceHeight=stream.Height
    copyVideo=stream.browserH264()
    mappedStreams=append(mappedStreams,stream.Index)
-  }else if stream.CodecType=="audio" && !sawAudio{
-   sawAudio=true
-   copyAudio=strings.EqualFold(stream.CodecName,"aac")
-   mappedStreams=append(mappedStreams,stream.Index)
-  }else if stream.CodecType=="audio" || stream.CodecType=="video" || stream.CodecType=="subtitle"{
+  }else if stream.CodecType=="video" || stream.CodecType=="subtitle" || (stream.CodecType=="audio" && stream.Index!=audio.Index){
    omittedTimedStreams=true
   }
  }
+ if audio!=nil{mappedStreams=append(mappedStreams,audio.Index)}
  if !sawVideo{
   a.updateMKVJob(job,"error","This MKV contains no video stream.")
   return
  }
 
  args:=[]string{"-nostdin","-hide_banner","-loglevel","error","-y",
-  "-i","/proc/self/fd/3","-map","0:v:0","-map","0:a:0?","-sn","-dn"}
+  "-i","/proc/self/fd/3","-map","0:v:0","-sn","-dn"}
  if copyVideo{args=append(args,"-c:v","copy")}else{
   plan:=planTranscode(hostMemoryProfile(),sourceHeight,permanent)
   if plan.Refuse!=""{
@@ -707,9 +717,7 @@ func (a *application) convertMKV(source *os.File,hash,path,key string,job *mkvJo
   }
   args=append(args,"-c:v","libx264","-preset","veryfast","-crf","24","-pix_fmt","yuv420p","-threads",strconv.Itoa(plan.Threads))
  }
- if copyAudio{args=append(args,"-c:a","copy")}else{
-  args=append(args,"-c:a","aac","-b:a","160k")
- }
+ args=compatibilityAudioArgs(args,audio,true)
  flags:=playbackMovflags(key)
  if permanent{flags="+faststart";args=append([]string{"-xerror"},args...)}
  args=append(args,"-movflags",flags,"-fs",strconv.FormatInt(limit,10),temporary)

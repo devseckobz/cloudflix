@@ -1520,15 +1520,6 @@
   line-height: 0;
   background: #000;
 }
-.cinema-video-frame:fullscreen {
-  display: flex;
-  flex-direction: column;
-}
-.cinema-video-frame:fullscreen .cinema-video {
-  flex: 1;
-  min-height: 0;
-  max-height: none;
-}
 .cinema-video {
   display: block;
   width: 100%;
@@ -1711,13 +1702,16 @@
   outline-offset: 2px;
 }
 
-.cinema-player-tv .cinema-player-modal { width: min(1480px, 94vw); }
+.cinema-player-tv .cinema-player-modal {
+  width: min(1480px, 94vw);
+  max-height: 94vh;
+  max-height: 94dvh;
+}
 .cinema-player-tv .player-title-group h2 { font-size: clamp(22px, 2vw, 30px); }
 .cinema-player-tv .cinema-video {
   max-height: calc(94vh - 224px);
   max-height: calc(94dvh - 224px);
 }
-.cinema-player-tv .cinema-video-frame:fullscreen .cinema-video { max-height: none; }
 .cinema-player-tv .cinema-player-close { width: 44px; height: 44px; }
 .cinema-player-tv .cinema-player-actions {
   --toolbar-control-height: 44px;

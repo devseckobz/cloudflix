@@ -55,10 +55,10 @@ jobs="${CLOUDFLIX_MEDIA_JOBS:-$(getconf _NPROCESSORS_ONLN)}"
   --pkg-config-flags=--static --extra-cflags="-I$work/prefix/include" \
   --extra-ldflags="-L$work/prefix/lib -static" --disable-everything \
   --enable-ffmpeg --enable-ffprobe --disable-ffplay --enable-protocol=file,pipe \
-  --enable-demuxer=matroska,mov,srt --enable-muxer=mp4,webvtt,matroska \
+  --enable-demuxer=matroska,mov,srt --enable-muxer=mp4,webvtt,matroska,mpegts \
   --enable-decoder=h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1,aac,ac3,eac3,dca,truehd,mlp,alac,flac,mp3,opus,vorbis,pcm_s16le,pcm_s32le,pcm_f32le,pcm_f64le,subrip,ass,webvtt,movtext,wrapped_avframe \
   --enable-parser=h264,hevc,mpeg4video,mpegvideo,vp8,vp9,av1,aac,ac3,dca,mlp,flac,mpegaudio,opus,vorbis \
-  --enable-encoder=libx264,aac,webvtt --enable-bsf=aac_adtstoasc,extract_extradata \
+  --enable-encoder=libx264,aac,webvtt --enable-bsf=aac_adtstoasc,extract_extradata,h264_mp4toannexb \
   --enable-filter=buffer,buffersink,abuffer,abuffersink,format,scale,aresample,aformat,null,anull,color,sine \
   --enable-indev=lavfi
  make -j "$jobs" ffmpeg ffprobe
@@ -73,6 +73,8 @@ jobs="${CLOUDFLIX_MEDIA_JOBS:-$(getconf _NPROCESSORS_ONLN)}"
  ./ffmpeg -nostdin -v error -f lavfi -i color=size=32x32:rate=1 -f lavfi -i sine=frequency=440 -t 1 -c:v libx264 -pix_fmt yuv420p -c:a aac "$work/smoke.mkv"
  ./ffprobe -v error -show_entries stream=codec_name -of json "$work/smoke.mkv"
  ./ffmpeg -nostdin -v error -i "$work/smoke.mkv" -c copy -movflags +faststart "$work/smoke.mp4"
+ ./ffmpeg -nostdin -v error -i "$work/smoke.mkv" -c copy -f mpegts "$work/smoke.ts"
+ test -s "$work/smoke.ts"
 )
 cp "$work/ffmpeg-$FFMPEG/COPYING.GPLv2" "$OUTPUT/FFmpeg-COPYING.txt"
 cp "$work/x264-$X264/COPYING" "$OUTPUT/x264-COPYING.txt"

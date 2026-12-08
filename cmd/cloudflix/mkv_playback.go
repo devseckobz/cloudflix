@@ -60,6 +60,7 @@ type mkvManager struct {
  jobs map[string]*mkvJob
  slot chan struct{}
  audioProbes chan struct{}
+ hls map[string]*hlsPlayback
 }
 type ffStream struct{
  Index int `json:"index"`
@@ -68,6 +69,7 @@ type ffStream struct{
  Profile string `json:"profile"`
  Channels int `json:"channels"`
  ChannelLayout string `json:"channel_layout"`
+ Duration string `json:"duration"`
  PixelFormat string `json:"pix_fmt"`
  Width int `json:"width"`
  Height int `json:"height"`
@@ -78,6 +80,7 @@ type ffStream struct{
   Language string `json:"language"`
   Title string `json:"title"`
   HandlerName string `json:"handler_name"`
+  Duration string `json:"duration"`
  } `json:"tags"`
 }
 type ffProbe struct{
@@ -93,7 +96,7 @@ func (probe ffProbe) durationSeconds()float64{
 var validCaptionLang=regexp.MustCompile("^[a-z]{2,3}(-[a-z]{2})?$")
 
 func newMKVManager()*mkvManager{
- return &mkvManager{jobs:map[string]*mkvJob{},slot:make(chan struct{},1),audioProbes:make(chan struct{},2)}
+ return &mkvManager{jobs:map[string]*mkvJob{},slot:make(chan struct{},1),audioProbes:make(chan struct{},2),hls:map[string]*hlsPlayback{}}
 }
 // transcodeThreads gives libx264 a real share of the machine without letting a
 // conversion monopolize every core: the HTTP server, the torrent client and
@@ -545,7 +548,7 @@ func commandFromMKV(ctx context.Context,exe string,source *os.File,args ...strin
 func probeVideo(ctx context.Context,ffprobe string,source *os.File)(ffProbe,error){
  var parsed ffProbe
  raw,err:=commandFromMKV(ctx,ffprobe,source,
-  "-v","error","-show_entries","stream=index,codec_type,codec_name,profile,channels,channel_layout,pix_fmt,width,height:stream_disposition=default:stream_tags=language,title,handler_name:format=duration",
+  "-v","error","-show_entries","stream=index,codec_type,codec_name,profile,channels,channel_layout,pix_fmt,width,height,duration:stream_disposition=default:stream_tags=language,title,handler_name,DURATION:format=duration",
   "-of","json","-i","/proc/self/fd/3")
  if err!=nil{return parsed,errors.New("Unable to read the video container. Check the file's format.")}
  if json.Unmarshal(raw,&parsed)!=nil{return parsed,errors.New("The video stream information is invalid.")}
@@ -554,6 +557,34 @@ func probeVideo(ctx context.Context,ffprobe string,source *os.File)(ffProbe,erro
 
 func (stream ffStream) browserH264()bool{
  return strings.EqualFold(stream.CodecName,"h264") && strings.EqualFold(stream.PixelFormat,"yuv420p")
+}
+
+func (parsed ffProbe) firstVideo()*ffStream{
+ for i:=range parsed.Streams{
+  if parsed.Streams[i].CodecType=="video"{return &parsed.Streams[i]}
+ }
+ return nil
+}
+
+// MP4 gives stream duration directly. Matroska commonly reports a duration
+// tag. A longer alternate audio track should not extend the video timeline.
+func (parsed ffProbe) videoDuration()float64{
+ fallback:=parsed.durationSeconds()
+ video:=parsed.firstVideo()
+ if video==nil{return fallback}
+ seconds,_:=strconv.ParseFloat(video.Duration,64)
+ if !(seconds>0) || math.IsInf(seconds,0){
+  fields:=strings.Split(video.Tags.Duration,":")
+  if len(fields)!=3{return fallback}
+  hours,errHour:=strconv.Atoi(fields[0])
+  minutes,errMinute:=strconv.Atoi(fields[1])
+  last,errSecond:=strconv.ParseFloat(fields[2],64)
+  if errHour!=nil||errMinute!=nil||errSecond!=nil||hours<0||minutes<0||minutes>=60||!(last>=0&&last<60){return fallback}
+  seconds=float64(hours)*3600+float64(minutes)*60+last
+ }
+ if !(seconds>0){return fallback}
+ if fallback>0{return min(fallback,seconds)}
+ return seconds
 }
 
 func (parsed ffProbe) defaultAudio()*ffStream{

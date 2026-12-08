@@ -28,7 +28,7 @@
  import {findSavedAudio,findSavedCaption,loadPlaybackPreferences,needsExplicitAudioSelection,savePlaybackPreferences} from './lib/playback-preferences.js'
  import type {PlaybackPreferences} from './lib/playback-preferences.js'
  import {directionalControl,focusableControls,isTVBrowser,playerKey} from './lib/player-navigation.js'
- import CompatibilityControls from './lib/components/CompatibilityControls.svelte'
+ import {attachHLS,supportsHLS} from './lib/hls-player.js'
  import {copyToClipboard} from './lib/clipboard.js'
  import {browserLabel,clientDetail,describeSession} from './lib/user-agent.js'
  import { Film, House, Download, Search, Pause, Play, Trash2, HardDrive, HardDriveDownload, Database, Settings, LogOut, Plus, X, CheckCircle2, Shield, Clapperboard, AlertCircle, Star, ChevronLeft, ChevronRight, Maximize2, MonitorPlay, MonitorSmartphone, Users, RefreshCw, ArrowUpCircle, Files, Copy, DownloadCloud, Subtitles, Volume2 } from '@lucide/svelte'
@@ -72,8 +72,11 @@
  let playbackError = $state('')
  let playbackLoading = $state<'loading'|'seeking'|null>(null)
  let compatibleStream = $state<{path:string,attempt:number,start:number,duration:number,play:boolean,audioIndex?:number}|null>(null)
- const supportsCompatibleStream = typeof navigator!=='undefined'&&/(?:Chrome|Chromium)\//i.test(navigator.userAgent)&&!/(?:iPhone|iPad|iPod)/i.test(navigator.userAgent)
- let audioInfo = $state<{present:boolean,needsCompatibility:boolean,duration?:number,tracks?:Parameters<typeof audioTrackOptions>[0]}|null>(null)
+ const supportsCompatibleStream = typeof document!=='undefined'&&supportsHLS(document.createElement('video'))
+ let autoplayTimelineSeek=false
+ let audioInspectionComplete=false
+ let fallbackRequested=false
+ let audioInfo = $state<{present:boolean,needsCompatibility:boolean,videoCompatible?:boolean,duration?:number,tracks?:Parameters<typeof audioTrackOptions>[0]}|null>(null)
  type NativeAudioTracks = ArrayLike<{enabled:boolean}>&EventTarget
  let nativeAudioIndex = $state<number|null>(null)
  let canSelectNativeAudio = $state(false)
@@ -168,7 +171,7 @@
    :'')
  const playbackVideoURL = $derived(selected&&selectedPlayback.video
    ?(activeCompatibleStream
-     ?'/api/playback/'+encodeURIComponent(selected.hash)+'/stream?path='+encodeURIComponent(selectedPlayback.video.path)+'&start='+activeCompatibleStream.start+'&attempt='+activeCompatibleStream.attempt
+     ?'/api/playback/'+encodeURIComponent(selected.hash)+'/hls.m3u8?path='+encodeURIComponent(selectedPlayback.video.path)+'&start='+activeCompatibleStream.start+'&attempt='+activeCompatibleStream.attempt
        +(activeCompatibleStream.audioIndex===undefined?'':'&audio='+activeCompatibleStream.audioIndex)
      :(selectedIsMKV&&mkvStatus?.videoURL)||mediaURL(selected.hash,selectedPlayback.video.path))
    :'')
@@ -207,18 +210,7 @@
  // Captions are chosen from one dropdown whose first option is "None", so the
  // control reads as a single value instead of a toggle plus a language grid.
  // A YTS release can carry 31 languages; as chips that was an unreadable wall.
- const syncSubtitleTracks=(event?:Event)=>{
-   const start=activeCompatibleStream?.start??0
-   const track=(event?.currentTarget as HTMLTrackElement|null)?.track
-   if(start>0&&track?.cues){
-     for(const cue of Array.from(track.cues)){
-       if(cue.endTime<=start)track.removeCue(cue)
-       else{
-         cue.startTime=Math.max(0,cue.startTime-start)
-         cue.endTime-=start
-       }
-     }
-   }
+ const syncSubtitleTracks=()=>{
    const index=selectedSubtitle
    applySubtitleSelection(playerVideo,index)
  }
@@ -267,7 +259,7 @@
  const postWatching=async(hash:string,position:number)=>{
   try{await call('session/watching','POST',{hash,position:Math.max(0,Number(position)||0)})}catch{}
  }
- const moviePosition=(video:HTMLVideoElement|null)=>(activeCompatibleStream?.start??0)+(video?.currentTime??0)
+ const moviePosition=(video:HTMLVideoElement|null)=>video?.currentTime??0
  const saveProgressNow=()=>{
   const video=playerVideo
   const movie=selected
@@ -310,7 +302,7 @@
   syncSubtitleTracks()
   playbackError=''
   if(playerVideo?.paused&&!playerVideo.autoplay)playbackLoading=null
-  if(!activeCompatibleStream)void applyResumeSeek()
+  void applyResumeSeek()
  }
  const handlePause=()=>{if(!closingTheater)saveProgressNow()}
  const handlePlaybackLoading=(event:Event)=>{
@@ -323,15 +315,28 @@
   const video=playerVideo
   if(!video||event.currentTarget!==video||video.seeking)return
   if(event.type!=='seeked'||video.paused||video.readyState>=HTMLMediaElement.HAVE_FUTURE_DATA)playbackLoading=null
+  if(event.type==='seeked'&&autoplayTimelineSeek){
+   autoplayTimelineSeek=false
+   if(video.paused&&!video.ended)void video.play().catch(()=>{})
+  }
  }
- const handlePlaybackError=(event:Event)=>{
-  if(event.currentTarget!==playerVideo)return
+ const failPlayback=(video:HTMLVideoElement)=>{
+  if(video!==playerVideo)return
+  if(supportsCompatibleStream&&!activeCompatibleStream&&!mkvStatus&&selectedPlayback.video){
+   fallbackRequested=true
+   playbackLoading='loading'
+   if(audioInspectionComplete||!playbackPreferences.audio)startCompatibleStream()
+   return
+  }
   playbackLoading=null
   playbackError=activeCompatibleStream
     ?'The compatibility stream could not play. Try again or download the file.'
     :selectedIsMKV&&!mkvStatus
       ?'This browser could not play the original MKV.'
       :'Your browser could not play this video.'
+ }
+ const handlePlaybackError=(event:Event)=>{
+  if(event.currentTarget instanceof HTMLVideoElement)failPlayback(event.currentTarget)
  }
  const getNativeAudioTracks=(video:HTMLVideoElement|null)=>(video as (HTMLVideoElement&{audioTracks?:NativeAudioTracks})|null)?.audioTracks
  $effect(()=>{
@@ -379,14 +384,15 @@
   const nativeDuration=prior?0:playerVideo?.duration??0
   const duration=streamDuration||(Number.isFinite(nativeDuration)?nativeDuration:0)
   const elapsed=moviePosition(playerVideo)
-  // Keep the fast remux path when the original has only just started.
   const current=!prior&&elapsed<1?0:elapsed
   const requested=position??(resumeSeekPending&&resumeTarget?.hash===selected?.hash
     ?resumeTarget?.position??0:current)
   const bounded=Math.max(0,duration>0?Math.min(requested,duration-0.25):requested)
   const start=Number.isFinite(bounded)?Math.floor(bounded*1000)/1000:0
-  resumeSeekPending=false
-  resumeTarget=null
+  resumeTarget=start>0&&selected?{hash:selected.hash,position:start}:null
+  resumeSeekPending=resumeTarget!==null
+  autoplayTimelineSeek=false
+  fallbackRequested=false
   playbackError=''
   playbackLoading=position===undefined?'loading':'seeking'
   compatibleStream={path,attempt:(prior?.attempt??0)+1,start,duration,play,audioIndex}
@@ -394,7 +400,9 @@
  $effect(()=>{
   const endpoint=audioInfoURL
   audioInfo=null
+  audioInspectionComplete=false
   if(!endpoint)return
+  let active=true
   const controller=new AbortController()
   const timeout=setTimeout(()=>controller.abort(),5000)
   void call(endpoint,'GET',undefined,controller.signal).then(info=>{
@@ -403,18 +411,22 @@
    const video=playerVideo
    const desiredAudio=savedAudio??preferredAudio
    const needsAudioSwitch=needsExplicitAudioSelection(audioOptions,savedAudio,getNativeAudioTracks(video)?.length)
-   if((info.needsCompatibility||needsAudioSwitch)&&supportsCompatibleStream&&!mkvStatus&&!activeCompatibleStream){
+   const needsTVStream=tvBrowser&&(selectedIsMKV||info.videoCompatible===false)
+   if((fallbackRequested||info.needsCompatibility||needsAudioSwitch||needsTVStream)&&supportsCompatibleStream&&!mkvStatus&&!activeCompatibleStream){
     startCompatibleStream(undefined,!video||video.readyState<2||!video.paused,desiredAudio?.index)
    }
-  }).catch(()=>{}).finally(()=>clearTimeout(timeout))
-  return ()=>{clearTimeout(timeout);controller.abort()}
+  }).catch(()=>{}).finally(()=>{
+   clearTimeout(timeout)
+   if(!active||audioInfoURL!==endpoint)return
+   audioInspectionComplete=true
+   if(fallbackRequested&&!activeCompatibleStream&&!mkvStatus)startCompatibleStream()
+  })
+  return ()=>{active=false;clearTimeout(timeout);controller.abort()}
  })
- const releaseVideo=(node:HTMLVideoElement)=>({
-  destroy(){
-   node.removeAttribute('src')
-   node.load()
-  }
- })
+ const mountVideo=(node:HTMLVideoElement,stream:{url:string,start:number}|null)=>{
+  const detach=stream?attachHLS(node,{...stream,preferNative:tvBrowser,onFailure:()=>failPlayback(node)}):undefined
+  return {destroy(){detach?.();node.removeAttribute('src');node.load()}}
+ }
  const loadResume=async()=>{
   try{
    const data=await call('session')
@@ -478,6 +490,9 @@
      Array.from(document.querySelectorAll<HTMLElement>('[data-movie-hash]')).find(control=>control.dataset.movieHash===movie.hash)??null
    playbackError=''
    playbackLoading=null
+   autoplayTimelineSeek=false
+   fallbackRequested=false
+   audioInspectionComplete=false
    compatibleStream=null
    playerVideo=null
    playbackPreferences=loadPlaybackPreferences(movie.hash)
@@ -514,6 +529,7 @@
    playbackPreferences={}
    playbackError=''
    playbackLoading=null
+   fallbackRequested=false
    compatibleStream=null
    resumeTarget=null
    resumeSeekPending=false
@@ -525,9 +541,8 @@
    const video=playerVideo
    if(!video)return
    const position=Math.max(0,moviePosition(video)+seconds)
-   if(activeCompatibleStream){
-    if(streamDuration>0)startCompatibleStream(position)
-   }else if(Number.isFinite(video.duration)&&video.duration>0){
+   if(Number.isFinite(video.duration)&&video.duration>0){
+    autoplayTimelineSeek=Boolean(activeCompatibleStream&&video.paused)
     video.currentTime=Math.min(video.duration,position)
    }
  }
@@ -576,7 +591,7 @@
    }
    const scope=document.fullscreenElement??dialog
    if(direction&&(key==='ArrowLeft'||key==='ArrowRight')){
-    if(target===video||(tvBrowser&&target?.matches('.cinema-stream-seek'))){
+    if(target===video){
      event.preventDefault()
      if(!event.repeat)jumpPlayback(key==='ArrowRight'?10:-10)
      return
@@ -595,7 +610,7 @@
     return
    }
    const next=current>=0?directionalControl(controls,controls[current],key)
-    :controls.find(element=>element.matches('.cinema-stream-controls button,.cinema-video'))??controls[0]
+    :controls.find(element=>element.matches('.cinema-video'))??controls[0]
    event.preventDefault()
    next?.focus()
  }
@@ -647,10 +662,8 @@
    const video=playerVideo
    if(!video)return
    try{
-     const frame=activeCompatibleStream?video.closest('.cinema-video-frame'):null
-     const target=frame??video
-     if(frame&&document.fullscreenElement===frame)await document.exitFullscreen()
-     else if(target.requestFullscreen)await target.requestFullscreen()
+     if(document.fullscreenElement===video)await document.exitFullscreen()
+     else if(video.requestFullscreen)await video.requestFullscreen()
      else (video as HTMLVideoElement & {webkitEnterFullscreen?:()=>void}).webkitEnterFullscreen?.()
    }catch{playbackError='Fullscreen is unavailable in this browser.'}
  }
@@ -1541,14 +1554,15 @@
         bind:this={playerVideo}
         bind:volume={playbackVolume}
         bind:muted={playbackMuted}
-        use:releaseVideo
+        use:mountVideo={activeCompatibleStream?{url:playbackVideoURL,start:activeCompatibleStream.start}:null}
         class="cinema-video"
-        tabindex={activeCompatibleStream?-1:0}
-        controls={!activeCompatibleStream}
+        tabindex="0"
+        controls
         autoplay={activeCompatibleStream?.play??true}
         playsinline
         preload="metadata"
-        src={playbackVideoURL}
+        src={activeCompatibleStream?undefined:playbackVideoURL}
+        onpointerdown={()=>autoplayTimelineSeek=Boolean(activeCompatibleStream&&playerVideo?.paused)}
         onloadstart={handlePlaybackLoading}
         onloadedmetadata={handleMetadata}
         onseeking={handlePlaybackLoading}
@@ -1573,10 +1587,6 @@
         <span><Spinner class="size-4 motion-reduce:animate-none" aria-hidden="true"/>{playbackLoading==='seeking'?'Loading seek position…':'Buffering video…'}</span>
        {/if}
       </div>
-      {#if activeCompatibleStream}
-       <CompatibilityControls video={playerVideo} start={activeCompatibleStream.start} duration={streamDuration} formatTime={formatPosition}
-        onseek={startCompatibleStream} onfullscreen={enterFullscreen}/>
-      {/if}
      </div>
      {:else}
      <div class="cinema-player-preparing" role="status">
@@ -1657,7 +1667,7 @@
         </Tooltip.Trigger>
         <Tooltip.Content>Save the original file to this device</Tooltip.Content>
        </Tooltip.Root>
-       {#if showVideo&&!activeCompatibleStream}
+       {#if showVideo}
        <Tooltip.Root>
         <Tooltip.Trigger>
          {#snippet child({ props })}

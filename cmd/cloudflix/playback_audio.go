@@ -13,6 +13,7 @@ type playbackAudio struct{
  Present bool `json:"present"`
  NeedsCompatibility bool `json:"needsCompatibility"`
  Duration float64 `json:"duration,omitempty"`
+ VideoCompatible bool `json:"videoCompatible"`
  Tracks []playbackAudioTrack `json:"tracks"`
 }
 
@@ -64,7 +65,8 @@ func (a *application) playbackAudioInfo(w http.ResponseWriter,r *http.Request){
  w.Header().Set("Cache-Control","no-store")
  primary:=parsed.defaultAudio()
  info:=audioForPlayback(primary)
- info.Duration=parsed.durationSeconds()
+ info.Duration=parsed.videoDuration()
+ if video:=parsed.firstVideo();video!=nil{info.VideoCompatible=video.browserH264()}
  tracks:=parsed.audioStreams()
  info.Tracks=make([]playbackAudioTrack,0,len(tracks))
  for _,track:=range tracks{

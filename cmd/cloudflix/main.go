@@ -115,6 +115,8 @@ func main() {
  mux.HandleFunc("GET /api/playback/{hash}/status",a.require(a.mkvStatus))
  mux.HandleFunc("GET /api/playback/{hash}/audio",a.require(a.playbackAudioInfo))
  mux.HandleFunc("GET /api/playback/{hash}/stream",a.require(a.streamCompatibleMKV))
+ mux.HandleFunc("GET /api/playback/{hash}/hls.m3u8",a.require(a.compatibilityPlaylist))
+ mux.HandleFunc("GET /api/playback/{hash}/hls/{session}/{segment}",a.require(a.compatibilitySegment))
  mux.HandleFunc("GET /api/playback/{hash}/video",a.require(func(w http.ResponseWriter,r *http.Request){a.serveMKVCache(w,r,false)}))
  mux.HandleFunc("GET /api/playback/{hash}/subtitle",a.require(func(w http.ResponseWriter,r *http.Request){a.serveMKVCache(w,r,true)}))
  mux.HandleFunc("GET /api/torrents/{hash}/files",a.require(a.torrentFiles))
@@ -139,7 +141,7 @@ func securityHeaders(next http.Handler)http.Handler{
   w.Header().Set("X-Content-Type-Options","nosniff")
   w.Header().Set("Referrer-Policy","no-referrer")
   w.Header().Set("X-Frame-Options","DENY")
-  w.Header().Set("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://image.tmdb.org data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+  w.Header().Set("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://image.tmdb.org data:; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
   if r.Method=="POST" || r.Method=="PUT" || r.Method=="PATCH" || r.Method=="DELETE" {
    // A bodyless DELETE has no JSON payload to validate; the Origin check below
    // still applies, and browsers cannot issue a cross-site DELETE without CORS.

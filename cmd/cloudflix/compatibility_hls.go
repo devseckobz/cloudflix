@@ -1,0 +1,225 @@
+package main
+
+import (
+ "bytes"
+ "context"
+ "crypto/sha256"
+ "errors"
+ "fmt"
+ "math"
+ "net/http"
+ "os"
+ "strconv"
+ "strings"
+ "time"
+
+ "github.com/devseckobz/cloudflix/internal/mediatools"
+)
+
+const (
+ hlsSegmentSeconds=4
+ hlsSessionLimit=32
+ hlsSessionIdle=3*time.Hour
+ hlsSegmentLimit=4<<20
+)
+
+type hlsPlayback struct{
+ hash,path string
+ source os.FileInfo
+ duration float64
+ segments int
+ audio *ffStream
+ height int
+ used time.Time
+}
+
+func (playback *hlsPlayback) sameSource(other *hlsPlayback)bool{
+ if playback.hash!=other.hash||playback.path!=other.path||!os.SameFile(playback.source,other.source)||
+  playback.source.Size()!=other.source.Size()||!playback.source.ModTime().Equal(other.source.ModTime()){return false}
+ if playback.audio==nil||other.audio==nil{return playback.audio==nil&&other.audio==nil}
+ return playback.audio.Index==other.audio.Index
+}
+
+func (m *mkvManager) registerHLS(id string,playback *hlsPlayback)string{
+ m.mu.Lock()
+ defer m.mu.Unlock()
+ now:=time.Now()
+ var oldest string
+ for key,current:=range m.hls{
+  if now.Sub(current.used)>hlsSessionIdle{delete(m.hls,key);continue}
+  // VOD playlist segment URLs must stay stable when a player reloads it.
+  if current.sameSource(playback){current.used=now;return key}
+  if oldest=="" || current.used.Before(m.hls[oldest].used){oldest=key}
+ }
+ if len(m.hls)>=hlsSessionLimit{delete(m.hls,oldest)}
+ playback.used=now
+ m.hls[id]=playback
+ return id
+}
+
+func (m *mkvManager) hlsPlayback(id,hash string)*hlsPlayback{
+ m.mu.Lock()
+ defer m.mu.Unlock()
+ playback:=m.hls[id]
+ if playback==nil || playback.hash!=hash{return nil}
+ now:=time.Now()
+ if now.Sub(playback.used)>hlsSessionIdle{delete(m.hls,id);return nil}
+ playback.used=now
+ return playback
+}
+
+func hlsSegmentCount(duration float64)int{
+ count:=max(1,int(math.Ceil(duration/hlsSegmentSeconds)))
+ if count>1 && duration-float64(count-1)*hlsSegmentSeconds<0.25{count--}
+ return count
+}
+
+func (playback *hlsPlayback) segmentDuration(index int)float64{
+ if index==playback.segments-1{return playback.duration-float64(index*hlsSegmentSeconds)}
+ return hlsSegmentSeconds
+}
+
+func allowHLSRequest(w http.ResponseWriter,r *http.Request)bool{
+ if site:=r.Header.Get("Sec-Fetch-Site");site!=""&&site!="same-origin"&&site!="none"{
+  fail(w,403,"Open the stream from Cloudflix.")
+  return false
+ }
+ return true
+}
+
+func (a *application) compatibilityPlaylist(w http.ResponseWriter,r *http.Request){
+ if !allowHLSRequest(w,r){return}
+ if a.playback==nil{fail(w,503,"The media converter is unavailable.");return}
+ hash,path:=r.PathValue("hash"),r.URL.Query().Get("path")
+ source,err:=a.verifiedVideoSource(hash,path)
+ if err!=nil{fail(w,404,err.Error());return}
+ defer source.Close()
+ stat,err:=source.Stat()
+ if err!=nil||stat.Size()>maxMKVFileSize{fail(w,422,"The video exceeds the streaming limit.");return}
+ if r.Method==http.MethodHead{
+  w.Header().Set("Content-Type","application/vnd.apple.mpegurl")
+  w.Header().Set("Cache-Control","private, no-store")
+  return
+ }
+
+ select{
+ case a.playback.audioProbes<-struct{}{}:
+  defer func(){<-a.playback.audioProbes}()
+ default:fail(w,503,"Video inspection is busy.");return
+ }
+ ffprobe,err:=mediatools.Resolve(a.dataDir,"ffprobe")
+ if err!=nil{fail(w,503,"Built-in video inspection is unavailable.");return}
+ ctx,cancel:=context.WithTimeout(r.Context(),5*time.Second)
+ defer cancel()
+ parsed,err:=probeVideo(ctx,ffprobe,source)
+ if err!=nil{fail(w,422,err.Error());return}
+ duration:=parsed.videoDuration()
+ video:=parsed.firstVideo()
+ if video==nil||duration<=0||duration>24*60*60{fail(w,422,"The movie timeline is unavailable.");return}
+ audio:=parsed.defaultAudio()
+ if raw:=r.URL.Query().Get("audio");raw!=""{
+  index,err:=strconv.Atoi(raw)
+  if err!=nil{fail(w,400,"Invalid audio track.");return}
+  audio=parsed.audioByIndex(index)
+  if audio==nil{fail(w,400,"Audio track is unavailable for this file.");return}
+ }
+ start:=0.0
+ if raw:=r.URL.Query().Get("start");raw!=""{
+  start,err=strconv.ParseFloat(raw,64)
+  if err!=nil||!(start>=0&&start<duration){fail(w,400,"Invalid playback position.");return}
+ }
+ id,err:=randomToken()
+ if err!=nil{fail(w,500,"Unable to open a playback playlist.");return}
+ playback:=&hlsPlayback{hash:hash,path:path,source:stat,duration:duration,segments:hlsSegmentCount(duration),audio:audio,height:video.Height}
+ id=a.playback.registerHLS(id,playback)
+
+ var playlist strings.Builder
+ target:=int(math.Ceil(max(float64(hlsSegmentSeconds),playback.segmentDuration(playback.segments-1))))
+ fmt.Fprintf(&playlist,"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:%d\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n",target)
+ if start>0{fmt.Fprintf(&playlist,"#EXT-X-START:TIME-OFFSET=%.3f,PRECISE=YES\n",start)}
+ for index:=range playback.segments{
+  // Each independently encoded segment starts its own timestamp sequence.
+  if index>0{playlist.WriteString("#EXT-X-DISCONTINUITY\n")}
+  fmt.Fprintf(&playlist,"#EXTINF:%.6f,\n/api/playback/%s/hls/%s/%d.ts\n",playback.segmentDuration(index),hash,id,index)
+ }
+ playlist.WriteString("#EXT-X-ENDLIST\n")
+ w.Header().Set("Content-Type","application/vnd.apple.mpegurl")
+ w.Header().Set("Cache-Control","private, no-store")
+ _,_=w.Write([]byte(playlist.String()))
+}
+
+type hlsSegmentBuffer struct{data bytes.Buffer}
+
+func (b *hlsSegmentBuffer)Write(p []byte)(int,error){
+ // A named field keeps bytes.Buffer.ReadFrom from bypassing the limit in io.Copy.
+ if len(p)>hlsSegmentLimit-b.data.Len(){return 0,errors.New("HLS segment exceeds its output limit")}
+ return b.data.Write(p)
+}
+
+func (a *application) compatibilitySegment(w http.ResponseWriter,r *http.Request){
+ if !allowHLSRequest(w,r){return}
+ if a.playback==nil{fail(w,503,"The media converter is unavailable.");return}
+ playback:=a.playback.hlsPlayback(r.PathValue("session"),r.PathValue("hash"))
+ raw,ok:=strings.CutSuffix(r.PathValue("segment"),".ts")
+ index,err:=strconv.Atoi(raw)
+ if playback==nil||!ok||err!=nil||index<0||index>=playback.segments{fail(w,404,"Playback segment is unavailable.");return}
+ source,err:=a.verifiedVideoSource(playback.hash,playback.path)
+ if err!=nil{fail(w,404,err.Error());return}
+ defer source.Close()
+ info,err:=source.Stat()
+ if err!=nil||!os.SameFile(info,playback.source)||info.Size()!=playback.source.Size()||!info.ModTime().Equal(playback.source.ModTime()){
+  fail(w,404,"The movie has changed. Reopen the player.");return
+ }
+ if r.Method==http.MethodHead{
+  w.Header().Set("Content-Type","video/mp2t")
+  return
+ }
+
+ data,status,err:=a.encodeHLSSegment(r.Context(),source,playback,index)
+ if r.Context().Err()!=nil{return}
+ if err!=nil{fail(w,status,err.Error());return}
+
+ // The encoder slot has been released. A slow TV connection should only
+ // delay delivery to that viewer, not future segment encodes.
+ controller:=http.NewResponseController(w)
+ if controller.SetWriteDeadline(time.Now().Add(30*time.Second))==nil{
+  defer controller.SetWriteDeadline(time.Time{})
+ }
+ w.Header().Set("Content-Type","video/mp2t")
+ w.Header().Set("Cache-Control","private, max-age=60")
+ // Range validators must describe the generated bytes, since encoder
+ // settings can change when the server's available resources change.
+ w.Header().Set("ETag",fmt.Sprintf(`"%x"`,sha256.Sum256(data)))
+ http.ServeContent(w,r,raw+".ts",time.Time{},bytes.NewReader(data))
+}
+
+func (a *application) encodeHLSSegment(parent context.Context,source *os.File,playback *hlsPlayback,index int)([]byte,int,error){
+ ctx,cancel:=context.WithTimeout(parent,40*time.Second)
+ defer cancel()
+ select{
+ case a.playback.slot<-struct{}{}:
+  defer func(){<-a.playback.slot}()
+ case <-ctx.Done():
+  return nil,503,errors.New("The media converter is busy.")
+ }
+ if ctx.Err()!=nil{return nil,503,errors.New("The media converter is busy.")}
+ plan:=planTranscode(hostMemoryProfile(),playback.height,true)
+ if plan.Refuse!=""{return nil,503,errors.New(plan.Refuse)}
+ ffmpeg,err:=mediatools.Resolve(a.dataDir,"ffmpeg")
+ if err!=nil{return nil,503,errors.New("Built-in video conversion is unavailable.")}
+ args:=[]string{"-nostdin","-v","error","-xerror","-threads",strconv.Itoa(min(2,plan.Threads)),
+  "-ss",strconv.Itoa(index*hlsSegmentSeconds),"-i","/proc/self/fd/3","-map","0:v:0","-sn","-dn",
+  "-t",strconv.FormatFloat(playback.segmentDuration(index),'f',6,64),"-r","30"}
+ args=compatibilityVideoArgs(args,plan.Threads)
+ args=compatibilityAudioArgs(args,playback.audio,0,false)
+ if playback.audio!=nil{args=append(args,"-ar","48000")}
+ args=append(args,"-muxdelay","0","-muxpreload","0","-f","mpegts","pipe:1")
+ cmd,err:=mkvCommand(ctx,ffmpeg,source,args...)
+ if err!=nil{return nil,422,errors.New("Unable to read the video.")}
+ var data hlsSegmentBuffer
+ cmd.Stdout=&data
+ if err=cmd.Run();err!=nil||data.data.Len()==0{
+  return nil,422,errors.New("Unable to generate this playback segment.")
+ }
+ return data.data.Bytes(),200,nil
+}

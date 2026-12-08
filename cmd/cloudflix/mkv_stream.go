@@ -77,11 +77,7 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
   if audio==nil{fail(w,http.StatusBadRequest,"Audio track is unavailable for this file.");return}
  }
 
- var video *ffStream
- for i:=range parsed.Streams{
-  stream:=&parsed.Streams[i]
-  if stream.CodecType=="video"{video=stream;break}
- }
+ video:=parsed.firstVideo()
  if video==nil{fail(w,http.StatusUnprocessableEntity,"This file contains no video stream.");return}
 
  args:=[]string{"-nostdin","-v","error","-xerror","-threads",strconv.Itoa(min(2,transcodeThreads())),"-readrate","2"}
@@ -94,9 +90,7 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
  }else{
   plan:=planTranscode(hostMemoryProfile(),video.Height,true)
   if plan.Refuse!=""{fail(w,http.StatusServiceUnavailable,plan.Refuse);return}
-  args=append(args,"-vf","scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-   "-c:v","libx264","-preset","ultrafast","-tune","zerolatency","-crf","23","-maxrate","3M","-bufsize","3M",
-   "-pix_fmt","yuv420p","-threads",strconv.Itoa(plan.Threads))
+  args=compatibilityVideoArgs(args,plan.Threads)
  }
  args=compatibilityAudioArgs(args,audio,0,false)
  args=append(args,"-movflags",playbackMovflags(""),"-frag_duration","1000000","-flush_packets","1","-f","mp4","pipe:1")
@@ -127,6 +121,12 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
   // End a failed stream without a clean HTTP EOF so the player can show retry.
   panic(http.ErrAbortHandler)
  }
+}
+
+func compatibilityVideoArgs(args []string,threads int)[]string{
+ return append(args,"-vf","scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+  "-c:v","libx264","-preset","ultrafast","-tune","zerolatency","-crf","23","-maxrate","3M","-bufsize","3M",
+  "-pix_fmt","yuv420p","-threads",strconv.Itoa(threads))
 }
 
 type mkvStreamWriter struct{

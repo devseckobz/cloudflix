@@ -83,6 +83,7 @@ func latestRelease(ctx context.Context)(string,error){
 func checkLatestRelease(ctx context.Context,manual bool)(string,error){
  releaseCache.Lock()
  defer releaseCache.Unlock()
+ if err:=ctx.Err();err!=nil{return releaseCache.lastGood,err}
  now:=time.Now()
  if now.Before(releaseCache.quotaReset) && releaseCache.err==nil{
   if manual{return releaseCache.tag,errors.New("GitHub's request quota is low. Checks will resume when it resets.")}
@@ -92,6 +93,9 @@ func checkLatestRelease(ctx context.Context,manual bool)(string,error){
   return releaseCache.tag,releaseCache.err
  }
  tag,retryAfter,err:=fetchLatestRelease(ctx)
+ // A disconnected caller is not a GitHub failure. Don't let it set a
+ // server-wide backoff or manual cooldown for other sessions.
+ if err!=nil && ctx.Err()!=nil{return releaseCache.lastGood,ctx.Err()}
  now=time.Now()
  if manual{releaseCache.manualAfter=now.Add(releaseManualCooldown)}
  if err!=nil{

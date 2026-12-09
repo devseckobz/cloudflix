@@ -27,7 +27,7 @@ The installer aborts if TCP port 80 is occupied, asks you to set a 6-digit PIN, 
 wget -qO- https://raw.githubusercontent.com/devseckobz/cloudflix/main/installer/update.sh | sudo bash
 ```
 
-Verifies SHA-256 checksums, preserves movies/PIN/settings, migrates legacy port-3000 installs to port 80, and rolls back if startup fails.
+The updater verifies SHA-256 checksums and migrates standard legacy port-3000 installs to port 80. Before changing the PIN schema or replacing the executable, it stops Cloudflix and backs up the SQLite database, including pending WAL data. If the update fails, it restores the previous executable, service files, and login/settings database. For a previously running service, it checks health on the original address before discarding the backup. If rollback itself cannot finish, the updater reports the root-only recovery directory under `/var/backups`. This directory can contain credentials; keep it private. Installations with systemd drop-ins or a nonstandard data directory must be updated manually.
 
 The one-line install/update also installs a restricted systemd helper for **Settings → Software Updates → Check for updates → Update now**. No root password or arbitrary shell access is exposed; Cloudflix restarts briefly during an update.
 

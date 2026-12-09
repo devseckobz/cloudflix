@@ -347,6 +347,8 @@ func (a *application) liveBroadcast(live *liveState){
  }
 }
 func (a *application) events(w http.ResponseWriter,r *http.Request){
+ sum,ok:=sessionHash(r)
+ if !ok{fail(w,http.StatusUnauthorized,"PIN authentication required");return}
  w.Header().Set("Content-Type","text/event-stream")
  w.Header().Set("Cache-Control","no-store")
  w.Header().Set("X-Accel-Buffering","no")
@@ -357,6 +359,15 @@ func (a *application) events(w http.ResponseWriter,r *http.Request){
   select{
   case <-r.Context().Done():return
   case payload:=<-updates:
+   // Authentication at connection time is not enough for a long-lived stream.
+   // Check only the indexed session row, without writing to last_seen.
+   var valid int
+   err:=a.db.QueryRowContext(r.Context(),"SELECT 1 FROM sessions WHERE token_hash=? AND expires_at>?",sum,time.Now().Unix()).Scan(&valid)
+   if errors.Is(err,sql.ErrNoRows){
+    if _,err:=io.WriteString(w,"event: session-ended\ndata: {}\n\n");err==nil{flusher.Flush()}
+    return
+   }
+   if err!=nil{return}
    if _,err:=fmt.Fprintf(w,"data: %s\n\n",payload);err!=nil{return}
    flusher.Flush()
   }

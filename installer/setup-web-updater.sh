@@ -25,7 +25,9 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 fetch "$BASE/update.sh" "$work/update.sh"
 fetch "$BASE/web-update-worker.sh" "$work/web-update-worker.sh"
-/bin/bash -n "$work/update.sh" "$work/web-update-worker.sh"
+for name in update.sh web-update-worker.sh;do
+ /bin/bash -n "$work/$name"
+done
 install -d -o root -g root -m 0755 "$HELPERS" "$STATUS"
 # Atomically replace the helpers, preserving any script already executing.
 for name in update.sh web-update-worker.sh;do

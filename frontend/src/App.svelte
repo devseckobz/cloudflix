@@ -21,7 +21,7 @@
  import * as Select from '$lib/components/ui/select/index.js'
  import { confirmDialog } from '$lib/components/ui/alert-dialog/index.js'
  import { Toaster, toast } from '$lib/components/ui/sonner/index.js'
- import { selectLibraryPage, countDownloading } from './lib/library.js'
+ import { selectLibraryPage, countDownloading, movieSignature } from './lib/library.js'
  import {audioTrackOptions,findPlayback,mediaURL,saveMedia} from './lib/media.js'
  import {createVersionReloadMonitor} from './lib/version-reload.js'
  import {applySubtitleSelection} from './lib/subtitles.js'
@@ -184,6 +184,12 @@
  ])
  const selectedSubtitle = $derived(findSavedCaption(playbackTracks,playbackPreferences.caption))
  const statusLabel=(status:string)=>status==='metadata'?'Checking files':status==='completed'?'Completed':status==='downloading'?'Downloading':status==='paused'?'Paused':status==='rejected'?'Rejected':status
+ const returnToPIN=()=>{
+   if(auth!=='ready')return
+   auth='login'
+   live?.close()
+   window.location.reload()
+ }
  const call = async (path:string,method='GET',data?:object,signal?:AbortSignal)=>{
    let response:Response
    try{
@@ -200,6 +206,7 @@
      if(response.status===429)throw new Error(result.error||'Too many attempts. Try again in 15 minutes.')
      if(response.status===403)throw new Error('Login request was rejected by the server. Reload this page and try again.')
      if(response.status===401 && path==='auth/login')throw new Error('Incorrect PIN. Check the six digits and try again.')
+     if(response.status===401)returnToPIN()
      throw new Error(result.error||'Server error (HTTP '+response.status+').')
    }
    return result
@@ -780,7 +787,6 @@
  // The SSE snapshot arrives every 2s as freshly parsed JSON. Replacing the
  // array unconditionally would invalidate every {#each} block and repaint the
  // whole library while a movie is playing, so compare a cheap signature first.
- const movieSignature=(list:Movie[])=>list.map(m=>m.hash+'|'+m.status+'|'+m.progress+'|'+m.completed+'|'+m.title+'|'+m.year+'|'+m.genre+'|'+m.rating+'|'+m.size+'|'+(m.error||'')+'|'+Boolean(m.converted)).join('\n')
  const setState=(state:{movies:Movie[],version?:string,storage?:Storage})=>{
    // SSE also covers terminal-based updates and all pages, not just Settings.
    if(state.version && versionMonitor.observe(state.version))return
@@ -805,21 +811,40 @@
  }
  const connect=()=>{
    live?.close()
-   live=new EventSource('/api/events')
-   live.onopen=()=>connected=true
-   live.onmessage=(event)=>{try{setState(JSON.parse(event.data))}catch{}}
-   live.onerror=()=>connected=false
+   const source=new EventSource('/api/events')
+   live=source
+   source.onopen=()=>connected=true
+   source.onmessage=(event)=>{try{setState(JSON.parse(event.data))}catch{}}
+   source.addEventListener('session-ended',()=>{if(live===source)returnToPIN()})
+   source.onerror=()=>{
+     if(live!==source)return
+     connected=false
+     // A transient disconnect retries automatically. A terminal error gives
+     // EventSource no status code, so confirm the session before signing out.
+     if(source.readyState===EventSource.CLOSED){
+       void call('auth/status').then(status=>{
+         if(live===source&&!status.authenticated)returnToPIN()
+       }).catch(()=>{})
+     }
+   }
  }
  // A failed first load must not leave the skeleton shimmering forever.
  const refresh=async(signal?:AbortSignal)=>{try{setState(await call('state','GET',undefined,signal))}catch(e){fail(String(e))}finally{stateLoaded=true}}
+ const initializeSession=async()=>{
+   await refresh()
+   if(auth!=='ready')return
+   connect()
+   if(page==='settings'||page==='downloader')await loadSettings()
+   if(page==='settings')void loadSessions()
+   // Direct visits to /downloader never go through navigate().
+   if(page==='downloader')void scanLeftovers()
+   await loadResume()
+ }
  const checkAuth=async()=>{
    try{
      const state=await call('auth/status')
      auth=state.setupRequired?'setup':state.authenticated?'ready':'login'
-     if(auth==='ready'){await refresh();connect();if(page==='settings'||page==='downloader')await loadSettings();if(page==='settings')void loadSessions();await loadResume();
-      // A direct load or reload of /downloader never goes through navigate(), so
-      // without this the leftover scan never runs and Clean up stays disabled.
-      if(page==='downloader')void scanLeftovers()}
+     if(auth==='ready')await initializeSession()
    }catch{error='Unable to connect to Cloudflix server';auth='login'}
  }
  onMount(()=>{
@@ -859,11 +884,7 @@
      if(!status.authenticated)throw new Error('Session cookie was not saved. Check your browser cookie settings.')
      pin=''
      auth='ready'
-     await refresh()
-     connect()
-     if(page==='settings')void loadSessions()
-     if(page==='downloader')void scanLeftovers()
-     await loadResume()
+     await initializeSession()
    }catch(e){
      error=(e as Error).message
      pin=''

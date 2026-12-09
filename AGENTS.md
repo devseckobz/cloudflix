@@ -94,7 +94,7 @@ npm.cmd test --prefix frontend           # must never shrink (currently 102/102)
 npm.cmd run build --prefix frontend      # writes static/dist
 
 # Shell scripts (mirrors the CI step)
-wsl -d Debian -- bash -lc 'cd /mnt/d/cloudflix && bash -n installer/*.sh scripts/build-media-tools.sh'
+wsl -d Debian -- bash -lc 'cd /mnt/d/cloudflix && set -o pipefail && git ls-files -z -- installer/\*.sh scripts/build-media-tools.sh | xargs -0 -n 1 bash -n'
 ```
 
 If `npm.cmd test` fails with `spawn EPERM`, run each file directly instead:

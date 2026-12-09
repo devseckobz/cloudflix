@@ -6,6 +6,7 @@ REPO="devseckobz/cloudflix"
 BIN="/usr/local/bin/cloudflix"
 SERVICE="/etc/systemd/system/cloudflix.service"
 CONFIG="/etc/cloudflix/cloudflix.env"
+DATA="/var/lib/cloudflix"
 VERSION="${CLOUDFLIX_VERSION:-latest}"
 
 die(){ printf '[cloudflix update] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -98,7 +99,6 @@ verify_port80(){
    die "Stop or reconfigure that service first. Nothing was updated."
  fi
 }
-verify_port80
 
 fetch(){
  if command -v curl >/dev/null;then
@@ -107,8 +107,108 @@ fetch(){
    wget -q --timeout=30 --tries=3 -O "$2" "$1"
  fi
 }
-work="$(mktemp -d)"
-trap 'rm -rf "$work"; if [[ -f "$BIN.new" && ! -L "$BIN.new" ]];then rm -f -- "$BIN.new";fi' EXIT
+parse_listen(){
+ local listen="$1" port
+ [[ "$listen" == *:* ]] || die "Invalid configured listen address."
+ port="${listen##*:}"
+ [[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port>0 && 10#$port<=65535)) || die "Invalid configured listen port."
+ health_port=$((10#$port))
+ health_host="${listen%:*}"
+ case "$health_host" in
+  ''|0.0.0.0) health_host=127.0.0.1;;
+  '[::]') health_host='[::1]';;
+ esac
+}
+
+check_health(){
+ local host="$1" port="$2" response pid listeners url
+ url="http://$host:$port/api/health"
+ # A Type=simple unit can be active before it starts listening. Require
+ # Cloudflix's own process to own a listener on the port we are probing.
+ systemctl is-active --quiet cloudflix.service || return 1
+ pid="$(systemctl show cloudflix.service -p MainPID --value)" || return 1
+ [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+ listeners="$(ss -H -ltnp "( sport = :$port )")" || return 1
+ grep -Eq "(^|[^[:alnum:]_])pid=$pid([,)]|$)" <<< "$listeners" || return 1
+ local health_json='^[[:space:]]*\{[[:space:]]*"status"[[:space:]]*:[[:space:]]*"ok"[[:space:]]*,[[:space:]]*"version"[[:space:]]*:[[:space:]]*"[^"[:cntrl:]]+"[[:space:]]*\}[[:space:]]*$'
+ if command -v curl >/dev/null;then
+   response="$(curl --noproxy '*' -fsS --max-time 2 "$url" 2>/dev/null)" || return 1
+ else
+   response="$(timeout 2 wget --no-proxy -q --tries=1 -O - "$url")" || return 1
+ fi
+ [[ "$response" =~ $health_json ]]
+}
+
+wait_for_health(){
+ local i
+ for ((i=0;i<20;i++));do
+   if check_health "$@";then return 0;fi
+   sleep 1
+ done
+ return 1
+}
+
+# Keep failed recovery data outside systemd's private temporary directory.
+work="$(mktemp -d /var/backups/cloudflix-update.XXXXXXXX)"
+candidate_staged=0
+service_touched=0
+database_touched=0
+files_touched=0
+candidate_started=0
+sqlite_files=(cloudflix.db cloudflix.db-wal cloudflix.db-journal)
+
+rollback(){
+ local failed=0
+ info "Rolling back the update."
+ # Never put old data underneath a running candidate.
+ if [[ "$candidate_started" == 1 ]];then
+   systemctl stop cloudflix.service || return 1
+ fi
+ if [[ "$database_touched" == 1 ]];then
+   # SHM holds no durable SQLite data and is rebuilt from the restored WAL.
+   # Do not use root to write through paths in the service-owned directory.
+   if runuser -u cloudflix -- rm -f -- "$DATA/cloudflix.db" "$DATA/cloudflix.db-wal" "$DATA/cloudflix.db-journal" "$DATA/cloudflix.db-shm";then
+     runuser -u cloudflix -- tar -xpf - -C "$DATA" < "$work/sqlite.previous.tar" || failed=1
+   else
+     failed=1
+   fi
+ fi
+ if [[ "$files_touched" == 1 ]];then
+   cp -p -- "$work/cloudflix.previous" "$BIN" || failed=1
+   cp -p -- "$work/cloudflix.env.previous" "$CONFIG" || failed=1
+   cp -p -- "$work/cloudflix.service.previous" "$SERVICE" || failed=1
+   systemctl daemon-reload || failed=1
+ fi
+ if [[ "$failed" != 0 ]];then return 1;fi
+ if [[ "$previous_state" == active ]];then
+   systemctl start cloudflix.service || return 1
+   if ! wait_for_health "$previous_health_host" "$previous_health_port";then
+     printf '[cloudflix update] ERROR: The restored service did not become healthy.\n' >&2
+     return 1
+   fi
+ fi
+}
+
+cleanup(){
+ local status=$? keep_work=0
+ trap '' HUP INT TERM
+ if [[ "$service_touched" == 1 ]];then
+   if rollback;then
+     info "Rollback completed."
+   else
+     keep_work=1
+     printf '[cloudflix update] ERROR: Rollback failed; recovery files retained in %s.\n' "$work" >&2
+   fi
+   if [[ "$status" == 0 ]];then status=1;fi
+ fi
+ if [[ "$candidate_staged" == 1 ]];then rm -f -- "$BIN.new" || true;fi
+ if [[ "$keep_work" == 0 ]];then rm -rf -- "$work" || true;fi
+ exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if [[ "$VERSION" == "latest" ]];then
   BASE="https://github.com/$REPO/releases/latest/download"
 else
@@ -121,16 +221,74 @@ fetch "$BASE/$ASSET.sha256" "$work/$ASSET.sha256" || die "Release checksum downl
 (cd "$work" && sha256sum -c "$ASSET.sha256") || die "Checksum mismatch. Update aborted."
 tar -xzf "$work/$ASSET" -C "$work" cloudflix
 [[ -f "$work/cloudflix" ]] || die "Release archive did not contain the Cloudflix binary."
-# The mktemp directory is root-only (0700); the cloudflix service user
-# cannot traverse it. Stage the candidate in root-owned /usr/local/bin before
-# calling the candidate's PIN migration command as the cloudflix user.
+# Plan and validate every file change before taking the service offline.
+if ! grep -Fxq "ExecStart=$BIN" "$SERVICE" || ! grep -Fxq "EnvironmentFile=$CONFIG" "$SERVICE";then
+  die "Nonstandard Cloudflix systemd unit; refusing automatic modification."
+fi
+configured_data="$(sed -n -E '/^[[:space:]]*CLOUDFLIX_DATA_DIR[[:space:]]*=/p' "$CONFIG")"
+[[ "$configured_data" == "CLOUDFLIX_DATA_DIR=$DATA" && -d "$DATA" && ! -L "$DATA" ]] || die "Nonstandard Cloudflix data directory; refusing automatic modification."
+cp -p -- "$BIN" "$work/cloudflix.previous"
+cp -p -- "$SERVICE" "$work/cloudflix.service.previous"
+cp -p -- "$CONFIG" "$work/cloudflix.env.previous"
+cp -p -- "$work/cloudflix.service.previous" "$work/cloudflix.service.next"
+cp -p -- "$work/cloudflix.env.previous" "$work/cloudflix.env.next"
+
+# Add just the permission needed for a non-root process to bind port 80.
+if ! grep -q '^AmbientCapabilities=CAP_NET_BIND_SERVICE$' "$work/cloudflix.service.next";then
+  grep -q '^NoNewPrivileges=true$' "$work/cloudflix.service.next" || die "Unexpected systemd service layout; cannot safely add port-80 capability."
+  sed -i '/^NoNewPrivileges=true$/a AmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE' "$work/cloudflix.service.next"
+fi
+
+# Only migrate standard previous defaults. Leave explicitly customized binds
+# untouched and retain all other configuration (including environment secrets).
+listen="$(sed -n 's/^CLOUDFLIX_LISTEN=//p' "$work/cloudflix.env.next" | tail -n 1)"
+[[ -n "$listen" ]] || listen="0.0.0.0:80"
+parse_listen "$listen"
+previous_health_host="$health_host"
+previous_health_port="$health_port"
+moved_port=0
+if [[ "$listen" == 127.0.0.1:3000 || "$listen" == 0.0.0.0:3000 ]];then
+  sed -i -E 's/^CLOUDFLIX_LISTEN=(127[.]0[.]0[.]1|0[.]0[.]0[.]0):3000$/CLOUDFLIX_LISTEN=0.0.0.0:80/' "$work/cloudflix.env.next"
+  listen=0.0.0.0:80
+  moved_port=1
+fi
+parse_listen "$listen"
+
+# Drop-ins could point the candidate at a different database than the snapshot.
+fragment="$(systemctl show cloudflix.service -p FragmentPath --value)" || die "Could not check the loaded Cloudflix unit."
+drop_ins="$(systemctl show cloudflix.service -p DropInPaths --value)" || die "Could not check Cloudflix systemd drop-ins."
+[[ "$fragment" == "$SERVICE" && -z "$drop_ins" ]] || die "Nonstandard effective Cloudflix systemd unit or drop-ins; update it manually."
+
+# The root-only work directory is not traversable by the service account.
 [[ ! -L "$BIN.new" ]] || die "Unexpected symlink at $BIN.new"
+candidate_staged=1
 install -m 0755 "$work/cloudflix" "$BIN.new"
+
+if [[ "$health_port" == 80 ]];then verify_port80;fi
+previous_state="$(systemctl show cloudflix.service -p ActiveState --value)"
+case "$previous_state" in
+ active|inactive|failed) ;;
+ *) die "Cloudflix service is changing state; retry the update later.";;
+esac
+service_touched=1
+systemctl stop cloudflix.service
+
+# PIN status itself can change the schema. Snapshot before either PIN command
+# while the service is stopped; copying the main DB alone can lose WAL commits.
+snapshot=()
+for state_file in "${sqlite_files[@]}" cloudflix.db-shm;do
+  if [[ -e "$DATA/$state_file" || -L "$DATA/$state_file" ]];then
+    [[ -f "$DATA/$state_file" && ! -L "$DATA/$state_file" ]] || die "Unexpected SQLite file type: $state_file."
+    if [[ "$state_file" != cloudflix.db-shm ]];then snapshot+=("$state_file");fi
+  fi
+done
+runuser -u cloudflix -- tar -cf - -C "$DATA" --hard-dereference --files-from /dev/null -- "${snapshot[@]}" > "$work/sqlite.previous.tar"
+database_touched=1
 
 # Older password-based installations are migrated to PIN authentication only
 # when needed; do not ask existing PIN users for a new code.
 pin_status=0
-runuser -u cloudflix -- env CLOUDFLIX_DATA_DIR=/var/lib/cloudflix "$BIN.new" pin status >/dev/null 2>&1 || pin_status=$?
+runuser -u cloudflix -- env CLOUDFLIX_DATA_DIR="$DATA" "$BIN.new" pin status >/dev/null 2>&1 || pin_status=$?
 if [[ "$pin_status" == 3 ]];then
   if [[ "${CLOUDFLIX_NONINTERACTIVE:-0}" == 1 ]];then
     die "The existing installation needs a 6-digit PIN. Run update.sh from the VPS terminal first."
@@ -146,73 +304,22 @@ if [[ "$pin_status" == 3 ]];then
     if [[ "$PIN" == "$PIN_CONFIRM" ]];then break;fi
     printf 'PINs did not match.\n' >/dev/tty
   done
-  printf '%s\n' "$PIN" | runuser -u cloudflix -- env CLOUDFLIX_DATA_DIR=/var/lib/cloudflix "$BIN.new" pin set || die "PIN migration failed."
+  printf '%s\n' "$PIN" | runuser -u cloudflix -- env CLOUDFLIX_DATA_DIR="$DATA" "$BIN.new" pin set || die "PIN migration failed."
   unset PIN PIN_CONFIRM
 elif [[ "$pin_status" != 0 ]];then
   die "Could not check existing PIN configuration (exit status $pin_status)."
 fi
 
-verify_port80
-cp -p -- "$BIN" "$work/cloudflix.previous"
-cp -p -- "$SERVICE" "$work/cloudflix.service.previous"
-cp -p -- "$CONFIG" "$work/cloudflix.env.previous"
-
-rollback(){
- info "Rolling back the executable and systemd configuration."
- install -m 0755 "$work/cloudflix.previous" "$BIN"
- cp -p -- "$work/cloudflix.env.previous" "$CONFIG"
- cp -p -- "$work/cloudflix.service.previous" "$SERVICE"
- systemctl daemon-reload
- systemctl restart cloudflix.service || true
-}
-if ! grep -q '^ExecStart=/usr/local/bin/cloudflix$' "$SERVICE";then
- die "Nonstandard Cloudflix systemd unit; refusing automatic modification."
-fi
-# Add just the permission needed for a non-root process to bind port 80.
-if ! grep -q '^AmbientCapabilities=CAP_NET_BIND_SERVICE$' "$SERVICE";then
-  if ! grep -q '^NoNewPrivileges=true$' "$SERVICE";then
-    die "Unexpected systemd service layout; cannot safely add port-80 capability."
-  fi
-  sed -i '/^NoNewPrivileges=true$/a AmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE' "$SERVICE"
-fi
-
-# Only migrate standard previous defaults. Leave explicitly customized binds
-# untouched and retain all other configuration (including environment secrets).
-if grep -Eq '^CLOUDFLIX_LISTEN=(127[.]0[.]0[.]1|0[.]0[.]0):3000$' "$CONFIG";then
-  sed -i -E 's/^CLOUDFLIX_LISTEN=(127[.]0[.]0[.]1|0[.]0[.]0):3000$/CLOUDFLIX_LISTEN=0.0.0.0:80/' "$CONFIG"
-  info "Moved Cloudflix from port 3000 to HTTP port 80."
-fi
-
-# A custom port is supported but must be numeric for a reliable health check.
-listen="$(sed -n 's/^CLOUDFLIX_LISTEN=//p' "$CONFIG" | tail -n 1)"
-[[ -n "$listen" ]] || listen="0.0.0.0:80"
-health_port="${listen##*:}"
-[[ "$health_port" =~ ^[0-9]{1,5}$ ]] && ((health_port>0 && health_port<=65535)) || { rollback;die "Invalid configured listen port."; }
-health_host=127.0.0.1
-case "$listen" in
- 0.0.0.0:*|127.0.0.1:*) ;;
- *:*) health_host="${listen%:*}";;
-esac
-
-mv -f "$BIN.new" "$BIN"
+files_touched=1
+cp -p -- "$work/cloudflix.service.next" "$SERVICE"
+cp -p -- "$work/cloudflix.env.next" "$CONFIG"
+mv -f -- "$BIN.new" "$BIN"
 systemctl daemon-reload
-if ! systemctl restart cloudflix.service;then
- rollback
- die "Cloudflix failed to restart; prior version restored."
-fi
-healthy=0
-for i in $(seq 1 20);do
- if command -v curl >/dev/null;then
-   if curl -fsS --max-time 2 "http://$health_host:$health_port/api/health" >/dev/null 2>&1;then healthy=1;break;fi
- else
-   if wget -q --timeout=2 -O /dev/null "http://$health_host:$health_port/api/health";then healthy=1;break;fi
- fi
- sleep 1
-done
-if [[ "$healthy" != 1 ]];then
- rollback
- die "The health check failed; restored the previous version."
-fi
+candidate_started=1
+systemctl start cloudflix.service || die "Cloudflix failed to start."
+wait_for_health "$health_host" "$health_port" || die "The health check failed."
+service_touched=0
+if [[ "$moved_port" == 1 ]];then info "Moved Cloudflix from port 3000 to HTTP port 80.";fi
 info "Update completed. Movies, PIN and TMDB settings preserved."
 # Release binaries carry private, static media tools, including for web updates.
 

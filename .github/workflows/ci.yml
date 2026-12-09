@@ -35,7 +35,17 @@ jobs:
       - name: Vet backend
         run: go vet ./...
       - name: Validate deployment shell scripts
-        run: bash -n installer/install.sh installer/update.sh installer/pin.sh installer/uninstall.sh installer/setup-web-updater.sh installer/web-update-worker.sh scripts/build-media-tools.sh
+        run: |
+          for script in installer/*.sh scripts/*.sh; do
+            bash -n "$script" || exit 1
+          done
+      - name: Test updater rollback against a SQLite fixture
+        run: |
+          if ! command -v sqlite3 >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y sqlite3
+          fi
+          bash scripts/test-updater-rollback.sh
       - name: Verify installer refuses occupied port 80
         run: |
           set -euo pipefail

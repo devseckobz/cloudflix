@@ -7,7 +7,9 @@ import (
  "errors"
  "fmt"
  "io"
+ "net"
  "net/http"
+ "net/netip"
  "net/url"
  "os"
  "path/filepath"
@@ -19,6 +21,7 @@ import (
  "time"
 
  "github.com/anacrolix/torrent"
+ "github.com/anacrolix/torrent/iplist"
  "github.com/devseckobz/cloudflix/internal/outbound"
 )
 
@@ -324,13 +327,35 @@ func firstMovieGenre(ids []int)string{
  return ""
 }
 
-// Disable payload transfer in the spec before registering any magnet.
-// DisallowDataDownload after AddMagnet leaves a brief request window.
-func addMagnetMetadataOnly(client *torrent.Client,magnet string)(*torrent.Torrent,error){
+// Peer and DHT sockets do not use the HTTP transport's dialer.
+type peerBlocklist struct{}
+
+func (peerBlocklist) NumRanges()int{return 1}
+func (peerBlocklist) Lookup(ip net.IP)(iplist.Range,bool){
+ addr,ok:=netip.AddrFromSlice(ip)
+ if ok && outbound.Allowed(addr){return iplist.Range{},false}
+ return iplist.Range{First:ip,Last:ip,Description:"non-public peer"},true
+}
+
+func metadataSpec(magnet string)(*torrent.TorrentSpec,error){
  spec,err:=torrent.TorrentSpecFromMagnetUri(magnet)
  if err!=nil{return nil,err}
+ // The client treats explicit peers as trusted. Only pass vetted numeric
+ // endpoints, so there is no second hostname resolution before dialing.
+ peers:=spec.PeerAddrs[:0]
+ for _,raw:=range spec.PeerAddrs{
+  peer,err:=netip.ParseAddrPort(raw)
+  if err==nil && peer.Port()!=0 && outbound.Allowed(peer.Addr()){peers=append(peers,peer.String())}
+ }
+ spec.PeerAddrs=peers
  spec.DisallowDataDownload=true
  spec.DisallowDataUpload=true
+ return spec,nil
+}
+
+func addMagnetMetadataOnly(client *torrent.Client,magnet string)(*torrent.Torrent,error){
+ spec,err:=metadataSpec(magnet)
+ if err!=nil{return nil,err}
  tt,_,err:=client.AddTorrentSpec(spec)
  return tt,err
 }
@@ -346,6 +371,7 @@ func newEngine(downloads string,db *sql.DB,key string)(*engine,error){
  config.Seed=false
  config.NoUpload=true
  config.NoDefaultPortForwarding=true
+ config.IPBlocklist=peerBlocklist{}
  config.HTTPDialContext=outbound.DialContext
  config.TrackerDialContext=outbound.DialContext
  config.WebTransport=outbound.Transport()
@@ -395,6 +421,8 @@ func (e *engine) startWhenReady(item *entry){
  go func(){
   select{
   case <-tt.GotInfo():
+  case <-tt.Closed():
+   return
   case <-time.After(10*time.Minute):
    e.rejectTorrent(item,"Could not fetch torrent metadata. No movie was downloaded.")
    return
@@ -481,12 +509,24 @@ func (e *engine) add(magnet string)(string,error){
  e.mu.Lock()
  defer e.mu.Unlock()
  if strings.TrimSpace(e.tmdbKey)==""{return "",errTMDBRequired}
+ spec,err:=metadataSpec(magnet)
+ if err!=nil{return "",errors.New("invalid or unsupported magnet")}
+ // AddTorrentSpec merges trackers, sources and trusted peers even for an
+ // existing torrent. A rejected or published entry has no active handle.
+ if !spec.InfoHash.IsZero(){
+  if item:=e.entries[spec.InfoHash.HexString()];item!=nil{return item.hash,nil}
+ }
+ if spec.InfoHashV2.Ok{
+  if item:=e.entries[spec.InfoHashV2.Value.ToShort().HexString()];item!=nil{return item.hash,nil}
+ }
  if len(e.entries)>=100{return "",errors.New("torrent limit reached (100)")}
- tt,err:=addMagnetMetadataOnly(e.client,magnet)
+ tt,added,err:=e.client.AddTorrentSpec(spec)
  if err!=nil{return "",errors.New("invalid or unsupported magnet")}
  hash:=tt.InfoHash().HexString()
- // A duplicate request must not pause an existing validated torrent.
- if _,exists:=e.entries[hash];exists{return hash,nil}
+ if _,exists:=e.entries[hash];exists{
+  if added{tt.Drop()}
+  return hash,nil
+ }
  result,err:=e.db.Exec("INSERT INTO torrents(hash,magnet) VALUES(?,?)",hash,magnet)
  if err!=nil{tt.Drop();return "",err}
  queuePosition,err:=result.LastInsertId()
@@ -553,7 +593,10 @@ func (e *engine) foreignTorrentFilesLocked(skip string)map[string]bool{
  foreign:=make(map[string]bool)
  for hash,other:=range e.entries{
   if hash==skip || other==nil{continue}
-  for _,path:=range e.torrentAllFilesLocked(other){foreign[path]=true}
+  for _,path:=range e.torrentAllFilesLocked(other){
+   foreign[path]=true
+   foreign[path+partSuffix]=true
+  }
  }
  return foreign
 }
@@ -570,18 +613,23 @@ func (e *engine) deleteTorrentFilesLocked(item *entry,owned []string)error{
  defer root.Close()
  directories:=make(map[string]bool)
  var firstErr error
- for _,path:=range owned{
-  if foreign[path]{continue}
+ remove:=func(path string){
+  if foreign[path] || !safeTorrentPath(path){return}
   local:=filepath.FromSlash(path)
   if err:=root.Remove(local);err!=nil{
    // A torrent that was queued but never finished has no files on disk.
    if !errors.Is(err,os.ErrNotExist) && firstErr==nil{firstErr=err}
-   continue
+   return
   }
   // Remember every ancestor so emptied release folders get tidied up.
   for dir:=filepath.Dir(local);dir!="." && dir!=string(filepath.Separator);dir=filepath.Dir(dir){
    directories[dir]=true
   }
+ }
+ for _,path:=range owned{
+  remove(path)
+  // An interrupted file has not yet been renamed to its final name.
+  if item.library==nil{remove(path+partSuffix)}
  }
  // Deepest first: a nested folder can only be removed once its children are gone.
  ordered:=make([]string,0,len(directories))
@@ -849,7 +897,7 @@ func (e *engine) finishedMKVs()[]finishedMKV{
  return pending
 }
 func (e *engine) refreshMetadata(ctx context.Context){
- type candidate struct{hash,title,year string}
+ type candidate struct{hash,title,year string;original *entry}
  pending:=make([]candidate,0)
  e.mu.Lock()
  key:=e.tmdbKey
@@ -869,7 +917,7 @@ func (e *engine) refreshMetadata(ctx context.Context){
    item.attempts++
    item.retryAt=time.Now().Add(time.Minute)
    if item.attempts>=5{item.lookedUp=true}
-   pending=append(pending,candidate{item.hash,title,year})
+   pending=append(pending,candidate{item.hash,title,year,item})
   }
  }
  e.mu.Unlock()
@@ -892,7 +940,7 @@ func (e *engine) refreshMetadata(ctx context.Context){
     title,year,poster,backdrop,rating,genre:=lookupMovie(ctx,key,item.title,item.year)
     if title==""{continue}
     e.mu.Lock()
-    if current:=e.entries[item.hash];current!=nil{
+    if current:=e.entries[item.hash];current==item.original && current.rejectionReason=="" && e.tmdbKey==key{
      current.title=title;current.year=year;current.genre=genre;current.poster=poster;current.backdrop=backdrop;current.rating=rating;current.lookedUp=true
      _,_=e.db.Exec("UPDATE torrents SET title=?,year=?,genre=?,poster=?,backdrop=?,rating=?,looked_up=1 WHERE hash=?",title,year,genre,poster,backdrop,rating,item.hash)
     }
@@ -970,7 +1018,7 @@ func (a *application) addMagnet(w http.ResponseWriter,r *http.Request){
 }
 func (a *application) torrentAction(w http.ResponseWriter,r *http.Request){
  hash:=r.PathValue("hash");action:=r.PathValue("action")
- if !regexp.MustCompile("^[0-9a-f]{40}$").MatchString(hash){fail(w,400,"invalid torrent hash");return}
+ if !mediaHashPattern.MatchString(hash){fail(w,400,"invalid torrent hash");return}
  // Deleting a torrent now always removes its downloaded files too, so the
  // queue entry and the payload can never disagree. {"keepFiles":true} remains
  // available for tooling that deliberately wants the bytes left on disk.
@@ -982,7 +1030,7 @@ func (a *application) torrentAction(w http.ResponseWriter,r *http.Request){
   KeepFiles bool `json:"keepFiles"`
   DeleteFiles bool `json:"deleteFiles"`
  }
- if r.ContentLength>0{
+ if r.ContentLength!=0{
   if !readJSON(w,r,&req){return}
  }
  err:=a.engine.action(hash,action,action=="remove" && !req.KeepFiles)
@@ -991,23 +1039,8 @@ func (a *application) torrentAction(w http.ResponseWriter,r *http.Request){
 }
 func (a *application) downloadFile(w http.ResponseWriter,r *http.Request){
  hash:=r.PathValue("hash");wanted:=r.URL.Query().Get("path")
- if !regexp.MustCompile("^[0-9a-f]{40}$").MatchString(hash) || wanted==""{fail(w,400,"invalid file request");return}
- e:=a.engine
- e.mu.Lock()
- item:=e.entries[hash]
- valid:=false
- dir,name:=e.downloads,wanted
- if item!=nil && item.library!=nil{
-  if file,ok:=item.library.file(wanted);ok{
-   valid=true
-   if file.Stored!=""{dir,name=e.libraryDir,file.Stored}
-  }
- }else if item!=nil && item.validated && item.torrent!=nil && item.torrent.Info()!=nil{
-  for _,file:=range item.torrent.Files(){
-   if filepath.ToSlash(file.Path())==wanted && allowedMediaPath(wanted) && verifiedFile(file){valid=true;break}
-  }
- }
- e.mu.Unlock()
+ if !mediaHashPattern.MatchString(hash) || wanted==""{fail(w,400,"invalid file request");return}
+ dir,name,valid:=a.verifiedMediaLocation(hash,wanted)
  if !valid || !filepath.IsLocal(filepath.FromSlash(wanted)){fail(w,404,"file not found");return}
  root,err:=os.OpenRoot(dir)
  if err!=nil{fail(w,500,"storage unavailable");return}
@@ -1018,5 +1051,7 @@ func (a *application) downloadFile(w http.ResponseWriter,r *http.Request){
  info,err:=f.Stat()
  if err!=nil || !info.Mode().IsRegular(){fail(w,404,"file not found");return}
  w.Header().Set("Content-Disposition","attachment")
+ w.Header().Set("Cache-Control","private, no-store")
+ w.Header().Set("Content-Type","application/octet-stream")
  http.ServeContent(w,r,filepath.Base(wanted),info.ModTime(),f)
 }

@@ -19,7 +19,7 @@ jobs:
           node-version: '22'
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.3'
+          go-version: '1.27.5'
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
       - name: Check frontend

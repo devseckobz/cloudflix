@@ -28,7 +28,7 @@
  import {findSavedAudio,findSavedCaption,loadPlaybackPreferences,needsExplicitAudioSelection,savePlaybackPreferences} from './lib/playback-preferences.js'
  import type {PlaybackPreferences} from './lib/playback-preferences.js'
  import {directionalControl,focusableControls,isTVBrowser,playerKey} from './lib/player-navigation.js'
- import {attachHLS,supportsHLS} from './lib/hls-player.js'
+ import {attachHLS,supportsHLS,lowerQuality,playableAhead,slowStart} from './lib/hls-player.js'
  import {copyToClipboard} from './lib/clipboard.js'
  import {browserLabel,clientDetail,describeSession} from './lib/user-agent.js'
  import { Film, House, Download, Search, Pause, Play, Trash2, HardDrive, HardDriveDownload, Database, Settings, LogOut, Plus, X, CheckCircle2, Shield, Clapperboard, AlertCircle, Star, ChevronLeft, ChevronRight, Maximize2, MonitorPlay, MonitorSmartphone, Users, RefreshCw, ArrowUpCircle, Files, Copy, DownloadCloud, Subtitles, Volume2 } from '@lucide/svelte'
@@ -70,8 +70,13 @@
  let playbackVolume = $state(1)
  let playbackMuted = $state(false)
  let playbackError = $state('')
- let playbackLoading = $state<'loading'|'seeking'|null>(null)
- let compatibleStream = $state<{path:string,attempt:number,start:number,duration:number,play:boolean,audioIndex?:number}|null>(null)
+ let compatibleStream = $state<{path:string,attempt:number,start:number,duration:number,play:boolean,audioIndex?:number,quality:number}|null>(null)
+ let qualityMode=$state('auto')
+ let directAutoplay=$state(true)
+ let lastWait=0
+ let recoveringDirect=false
+ let stallTimer:ReturnType<typeof setTimeout>|undefined
+ const cancelStall=()=>{clearTimeout(stallTimer);stallTimer=undefined}
  const supportsCompatibleStream = typeof document!=='undefined'&&supportsHLS(document.createElement('video'))
  let autoplayTimelineSeek=false
  let audioInspectionComplete=false
@@ -87,6 +92,14 @@
  let connected = $state(false)
  let version = $state('v0.1.0-alpha')
  let live:EventSource|null = null
+ let retryLive:ReturnType<typeof setTimeout>|undefined
+ let liveDelay=1000
+ let lastMovies=''
+ const disconnect=()=>{
+   clearTimeout(retryLive)
+   live?.close()
+   live=null
+ }
  let tmdbConfigured = $state(false)
  let tmdbToken = $state('')
  let settingsBusy = $state(false)
@@ -126,9 +139,9 @@
  }
  const formatBytes=(v:number):string=>{
    if (!v) return '0 B'
-   const units=['B','KB','GB','GB','TB']
+   const units=['B','KB','MB','GB','TB']
    const rank=Math.min(4,Math.floor(Math.log(v)/Math.log(1024)))
-   return (v/1024**rank).toFixed(rank?1:0)+' '+(rank===2?'MB':units[rank])
+   return (v/1024**rank).toFixed(rank?1:0)+' '+units[rank]
  }
  const percent=(m:Movie)=>Number.isFinite(m.progress)?Math.min(100,Math.max(0,m.progress)):0
  const formatPosition=(seconds:number):string=>{
@@ -172,6 +185,7 @@
  const playbackVideoURL = $derived(selected&&selectedPlayback.video
    ?(activeCompatibleStream
      ?'/api/playback/'+encodeURIComponent(selected.hash)+'/hls.m3u8?path='+encodeURIComponent(selectedPlayback.video.path)+'&start='+activeCompatibleStream.start+'&attempt='+activeCompatibleStream.attempt
+       +'&quality='+activeCompatibleStream.quality
        +(activeCompatibleStream.audioIndex===undefined?'':'&audio='+activeCompatibleStream.audioIndex)
      :(selectedIsMKV&&mkvStatus?.videoURL)||mediaURL(selected.hash,selectedPlayback.video.path))
    :'')
@@ -187,7 +201,7 @@
  const returnToPIN=()=>{
    if(auth!=='ready')return
    auth='login'
-   live?.close()
+   disconnect()
    window.location.reload()
  }
  const call = async (path:string,method='GET',data?:object,signal?:AbortSignal)=>{
@@ -299,43 +313,69 @@
      setTimeout(done,4000)
     })
    }
+   if(video!==playerVideo)return
    if(!Number.isFinite(video.duration)||video.duration<=0)return
    if(position>=video.duration-1)return
    video.currentTime=position
-   notify('Resumed from '+formatPosition(position))
+   if(!activeCompatibleStream)notify('Resumed from '+formatPosition(position))
   }catch{}
  }
  const handleMetadata=()=>{
   syncSubtitleTracks()
   playbackError=''
-  if(playerVideo?.paused&&!playerVideo.autoplay)playbackLoading=null
   void applyResumeSeek()
+  if(playerVideo?.autoplay&&!activeCompatibleStream)scheduleRecovery(playerVideo,true)
  }
  const handlePause=()=>{if(!closingTheater)saveProgressNow()}
+ const scheduleRecovery=(video:HTMLVideoElement,startup=false)=>{
+  if(qualityMode!=='auto'||!supportsCompatibleStream||mkvStatus||activeCompatibleStream?.quality===360||video.seeking||video.ended)return
+  const now=performance.now()
+  const prior=lastWait
+  if(!startup)lastWait=now
+  cancelStall()
+  stallTimer=setTimeout(()=>{
+   stallTimer=undefined
+   if(video!==playerVideo||video.ended||video.seeking||qualityMode!=='auto'||document.hidden||playbackError)return
+   if(startup){
+    if(!video.autoplay||video.currentTime>0.1||video.readyState>=HTMLMediaElement.HAVE_ENOUGH_DATA)return
+    if(!slowStart(playableAhead(video.buffered,video.currentTime),(performance.now()-now)/1000,video.duration-video.currentTime))return
+   }else if(video.paused||video.readyState>=HTMLMediaElement.HAVE_FUTURE_DATA)return
+   const current=activeCompatibleStream?.quality??0
+   const quality=startup?360:lowerQuality(current,prior,now)
+   if(quality===current)return
+   if(!activeCompatibleStream)recoveringDirect=true
+   startCompatibleStream(video.currentTime,true,selectedAudioIndex,quality)
+  },startup?1600:1800)
+ }
  const handlePlaybackLoading=(event:Event)=>{
   const video=playerVideo
   if(!video||event.currentTarget!==video)return
-  if(event.type==='seeking')playbackLoading='seeking'
-  else if(event.type==='loadstart'||(!video.paused&&!video.ended))playbackLoading??='loading'
+  if(event.type==='waiting'&&!video.paused&&!video.seeking)scheduleRecovery(video)
+  if(event.type==='seeking')cancelStall()
  }
  const handlePlaybackReady=(event:Event)=>{
   const video=playerVideo
   if(!video||event.currentTarget!==video||video.seeking)return
-  if(event.type!=='seeked'||video.paused||video.readyState>=HTMLMediaElement.HAVE_FUTURE_DATA)playbackLoading=null
+  if(event.type==='playing'||event.type==='ended')cancelStall()
   if(event.type==='seeked'&&autoplayTimelineSeek){
    autoplayTimelineSeek=false
    if(video.paused&&!video.ended)void video.play().catch(()=>{})
   }
+  // A waiting event during a seek is ignored until the new position is known.
+  if(event.type==='seeked'&&!video.paused&&video.readyState<HTMLMediaElement.HAVE_FUTURE_DATA)scheduleRecovery(video)
  }
  const failPlayback=(video:HTMLVideoElement)=>{
   if(video!==playerVideo)return
+  if(recoveringDirect&&activeCompatibleStream&&qualityMode==='auto'){
+   changeQuality('original',true)
+   notify('Streaming is unavailable. Playing the original file.')
+   return
+  }
   if(supportsCompatibleStream&&!activeCompatibleStream&&!mkvStatus&&selectedPlayback.video){
    fallbackRequested=true
-   playbackLoading='loading'
    if(audioInspectionComplete||!playbackPreferences.audio)startCompatibleStream()
    return
   }
-  playbackLoading=null
   playbackError=activeCompatibleStream
     ?'The compatibility stream could not play. Try again or download the file.'
     :selectedIsMKV&&!mkvStatus
@@ -384,7 +424,8 @@
   }
   if(supportsCompatibleStream)startCompatibleStream(undefined,!playerVideo||!playerVideo.paused,index)
  }
- const startCompatibleStream=(position?:number,play=true,audioIndex=selectedAudioIndex)=>{
+ const startCompatibleStream=(position?:number,play=true,audioIndex=selectedAudioIndex,quality=activeCompatibleStream?.quality??720)=>{
+  cancelStall()
   const path=selectedPlayback.video?.path
   if(!path)return
   const prior=activeCompatibleStream
@@ -401,8 +442,31 @@
   autoplayTimelineSeek=false
   fallbackRequested=false
   playbackError=''
-  playbackLoading=position===undefined?'loading':'seeking'
-  compatibleStream={path,attempt:(prior?.attempt??0)+1,start,duration,play,audioIndex}
+  compatibleStream={path,attempt:(prior?.attempt??0)+1,start,duration,play,audioIndex,quality}
+ }
+ const changeQuality=(value:string,recover=false)=>{
+  const video=playerVideo
+  if(!selected||!video)return
+  cancelStall()
+  lastWait=0
+  recoveringDirect=false
+  qualityMode=value
+  const position=resumeSeekPending?resumeTarget?.position??0:video.currentTime
+  const play=recover||!video.paused||Boolean(playbackError)||(video.readyState===0&&video.autoplay)
+  if(value==='auto'){
+   if(!video.paused&&video.readyState<HTMLMediaElement.HAVE_FUTURE_DATA)scheduleRecovery(video)
+   return
+  }
+  if(value!=='original'){
+   if(!playbackError&&activeCompatibleStream?.quality===Number(value))return
+   startCompatibleStream(position,play,selectedAudioIndex,Number(value))
+  }else if(activeCompatibleStream){
+   resumeTarget=position>0?{hash:selected.hash,position}:null
+   resumeSeekPending=Boolean(resumeTarget)
+   playbackError=''
+   directAutoplay=play
+   compatibleStream=null
+  }
  }
  $effect(()=>{
   const endpoint=audioInfoURL
@@ -431,8 +495,9 @@
   return ()=>{active=false;clearTimeout(timeout);controller.abort()}
  })
  const mountVideo=(node:HTMLVideoElement,stream:{url:string,start:number}|null)=>{
+  node.addEventListener('pause',cancelStall)
   const detach=stream?attachHLS(node,{...stream,preferNative:tvBrowser,onFailure:()=>failPlayback(node)}):undefined
-  return {destroy(){detach?.();node.removeAttribute('src');node.load()}}
+  return {destroy(){node.removeEventListener('pause',cancelStall);detach?.();node.removeAttribute('src');node.load()}}
  }
  const loadResume=async()=>{
   try{
@@ -484,7 +549,6 @@
      resumeSeekPending=true
    }
    playbackError=''
-   playbackLoading=null
    compatibleStream=null
    const attempt={hash:movie.hash,path:file.path,pending:false,restarted:false}
    mkvAttempt=attempt
@@ -492,11 +556,17 @@
    void loadMKVStatus(attempt,true)
  }
  const openMovie=(movie:Movie,resume?:ResumeState|null)=>{
+   if(!history.state?.cloudflixMovie)history.pushState({cloudflixMovie:movie.hash},'')
+   else if(history.state.cloudflixMovie!==movie.hash)history.replaceState({cloudflixMovie:movie.hash},'')
+   cancelStall()
+   lastWait=0
+   qualityMode='auto'
+   recoveringDirect=false
+   directAutoplay=true
    const focused=document.activeElement
    playerOpener=focused instanceof HTMLElement&&focused.dataset.movieHash===movie.hash?focused:
      Array.from(document.querySelectorAll<HTMLElement>('[data-movie-hash]')).find(control=>control.dataset.movieHash===movie.hash)??null
    playbackError=''
-   playbackLoading=null
    autoplayTimelineSeek=false
    fallbackRequested=false
    audioInspectionComplete=false
@@ -517,6 +587,12 @@
   playerDialog?.focus({preventScroll:true})
  })
  const closeMovie=()=>{
+   const back=selected&&history.state?.cloudflixMovie===selected.hash
+   dismissMovie()
+   if(back)history.back()
+ }
+ const dismissMovie=()=>{
+   cancelStall()
    const video=playerVideo
    const movie=selected
    stopWatchingTimer()
@@ -535,7 +611,6 @@
    mkvStatus=null
    playbackPreferences={}
    playbackError=''
-   playbackLoading=null
    fallbackRequested=false
    compatibleStream=null
    resumeTarget=null
@@ -571,6 +646,7 @@
     return
    }
    const back=key==='Escape'||key==='BrowserBack'||key==='GoBack'||key==='Back'||(tvBrowser&&key==='Backspace')
+   if(target instanceof HTMLSelectElement&&!back)return
    if(captionMenuOpen||audioMenuOpen){
     if(back){event.preventDefault();captionMenuOpen=false;audioMenuOpen=false}
     return
@@ -791,7 +867,11 @@
    // SSE also covers terminal-based updates and all pages, not just Settings.
    if(state.version && versionMonitor.observe(state.version))return
    const nextMovies=state.movies||[]
-   if(movieSignature(nextMovies)!==movieSignature(movies))movies=nextMovies
+   const signature=movieSignature(nextMovies)
+   if(signature!==lastMovies){
+     lastMovies=signature
+     movies=nextMovies
+   }
    const nextStorage=state.storage||null
    if(JSON.stringify(nextStorage)!==JSON.stringify(storage))storage=nextStorage
    if(state.version)version=state.version
@@ -803,18 +883,17 @@
        resumeTarget={hash:current.hash,position:moviePosition(playerVideo)}
        resumeSeekPending=true
      }
+     if(!current){closeMovie();return}
      if(current!==selected)selected=current
      if(current?.status==='completed'&&becameComplete)startWatchingTimer()
-     // A movie removed mid-playback unmounts the theater; stop tracking it.
-     if(!selected)stopWatchingTimer()
    }
  }
  const connect=()=>{
-   live?.close()
+   disconnect()
    const source=new EventSource('/api/events')
    live=source
-   source.onopen=()=>connected=true
-   source.onmessage=(event)=>{try{setState(JSON.parse(event.data))}catch{}}
+   source.onopen=()=>{if(live===source){connected=true;liveDelay=1000}}
+   source.onmessage=(event)=>{if(live===source)try{setState(JSON.parse(event.data))}catch{}}
    source.addEventListener('session-ended',()=>{if(live===source)returnToPIN()})
    source.onerror=()=>{
      if(live!==source)return
@@ -822,9 +901,17 @@
      // A transient disconnect retries automatically. A terminal error gives
      // EventSource no status code, so confirm the session before signing out.
      if(source.readyState===EventSource.CLOSED){
-       void call('auth/status').then(status=>{
-         if(live===source&&!status.authenticated)returnToPIN()
-       }).catch(()=>{})
+       const retry=()=>{
+         if(live!==source||auth!=='ready')return
+         clearTimeout(retryLive)
+         retryLive=setTimeout(connect,liveDelay)
+         liveDelay=Math.min(30000,liveDelay*2)
+       }
+       void call('auth/status','GET',undefined,AbortSignal.timeout(10000)).then(status=>{
+         if(live!==source)return
+         if(status.authenticated===false)returnToPIN()
+         else retry()
+       }).catch(retry)
      }
    }
  }
@@ -848,7 +935,21 @@
    }catch{error='Unable to connect to Cloudflix server';auth='login'}
  }
  onMount(()=>{
-   const handleBack=()=>{page=window.location.pathname==='/settings'?'settings':window.location.pathname==='/downloader'?'downloader':'home';if(page==='settings'||page==='downloader')void loadSettings();if(page==='settings')void loadSessions();if(page==='downloader'&&!cleanupBusy)void scanLeftovers()}
+   const handleBack=(event:PopStateEvent)=>{
+     const hash=event.state?.cloudflixMovie
+     if(selected&&selected.hash!==hash)dismissMovie()
+     const next=window.location.pathname==='/settings'?'settings':window.location.pathname==='/downloader'?'downloader':'home'
+     if(page!==next){
+       page=next
+       if(page==='settings'||page==='downloader')void loadSettings()
+       if(page==='settings')void loadSessions()
+       if(page==='downloader'&&!cleanupBusy)void scanLeftovers()
+     }
+     if(hash&&!selected){
+       const movie=movies.find(m=>m.hash===hash&&m.status==='completed')
+       if(movie)openMovie(movie)
+     }
+   }
    window.addEventListener('popstate',handleBack)
    window.addEventListener('keydown',handlePlayerKeys)
    checkAuth()
@@ -872,7 +973,7 @@
    const cleanupPoll=setInterval(()=>{
      if(page==='downloader'&&auth==='ready'&&!cleanupBusy&&!document.hidden)void scanLeftovers()
    },10000)
-   return ()=>{live?.close();stopWatchingTimer();clearInterval(updaterPoll);clearInterval(fileInspectionPoll);clearInterval(mkvPlaybackPoll);clearInterval(sessionsPoll);clearInterval(cleanupPoll);window.removeEventListener('popstate',handleBack);window.removeEventListener('keydown',handlePlayerKeys)}
+   return ()=>{disconnect();stopWatchingTimer();clearInterval(updaterPoll);clearInterval(fileInspectionPoll);clearInterval(mkvPlaybackPoll);clearInterval(sessionsPoll);clearInterval(cleanupPoll);window.removeEventListener('popstate',handleBack);window.removeEventListener('keydown',handlePlayerKeys)}
  })
  const authenticate=async()=>{
    error=''
@@ -893,7 +994,7 @@
  const signOut=async()=>{
    try{
      await call('auth/logout','POST',{})
-     live?.close()
+     disconnect()
      closeMovie()
      connected=false
      movies=[]
@@ -992,7 +1093,7 @@
 </svelte:head>
 
 <Tooltip.Provider>
-<Toaster position="bottom-right" closeButton richColors/>
+<Toaster position="bottom-right" mobileOffset={{bottom:'calc(84px + env(safe-area-inset-bottom))',left:14,right:14}} closeButton richColors/>
 {#if auth==='loading'}
  <div class="auth-screen">
   <div class="auth-wordmark"><span class="auth-logo"><Film size={22}/></span><span>cloud<strong>flix</strong></span></div>
@@ -1042,7 +1143,7 @@
   </form>
  </div>
 {:else}
- <div class="app-shell{selected?' theater-open':''}" data-page={page}>
+ <div class="app-shell{selected?' theater-open':''}" data-page={page} inert={!!selected}>
   <aside class="sidebar">
    <button class="brand brand-button" onclick={()=>navigate('home')} aria-label="Cloudflix homepage"><span class="brand-icon"><Film size={22}/></span><strong>cloud<span>flix</span></strong></button>
    <div class="side-label">Menu</div>
@@ -1579,17 +1680,15 @@
         class="cinema-video"
         tabindex="0"
         controls
-        autoplay={activeCompatibleStream?.play??true}
+        autoplay={activeCompatibleStream?.play??directAutoplay}
         playsinline
         preload="metadata"
         src={activeCompatibleStream?undefined:playbackVideoURL}
         onpointerdown={()=>autoplayTimelineSeek=Boolean(activeCompatibleStream&&playerVideo?.paused)}
-        onloadstart={handlePlaybackLoading}
         onloadedmetadata={handleMetadata}
         onseeking={handlePlaybackLoading}
         onwaiting={handlePlaybackLoading}
         onseeked={handlePlaybackReady}
-        oncanplay={handlePlaybackReady}
         onplaying={handlePlaybackReady}
         onended={handlePlaybackReady}
         onpause={handlePause}
@@ -1603,11 +1702,6 @@
         Your browser does not support HTML5 video.
        </video>
       {/key}
-      <div class="cinema-playback-status" role="status">
-       {#if playbackLoading}
-        <span><Spinner class="size-4 motion-reduce:animate-none" aria-hidden="true"/>{playbackLoading==='seeking'?'Loading seek position…':'Buffering video…'}</span>
-       {/if}
-      </div>
      </div>
      {:else}
      <div class="cinema-player-preparing" role="status">
@@ -1627,7 +1721,7 @@
      <div class="cinema-player-toolbar">
       <div class="cinema-player-hint">
        {#if activeCompatibleStream}
-        <span>Compatibility stream</span>
+        <span>{activeCompatibleStream.quality}p stream</span>
        {:else}
         <span>{formatBytes(selectedPlayback.video.size)}</span>
        {/if}
@@ -1638,6 +1732,15 @@
        {/if}
       </div>
       <div class="cinema-player-actions">
+       {#if showVideo&&supportsCompatibleStream&&!mkvStatus}
+        <select class="cinema-quality" aria-label="Video quality" value={qualityMode} onchange={(event)=>changeQuality(event.currentTarget.value)}>
+         <option value="auto">Auto quality</option>
+         <option value="original">Original</option>
+         <option value="720">720p</option>
+         <option value="480">480p</option>
+         <option value="360">360p · Data saver</option>
+        </select>
+       {/if}
        {#if showVideo&&playbackTracks.length}
         <Select.Root
          type="single"

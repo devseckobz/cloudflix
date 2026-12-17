@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'New release tag (for example v0.1.68)'
+        description: 'New release tag (for example v0.1.69)'
         required: true
 permissions:
   contents: read
@@ -41,7 +41,7 @@ jobs:
           elif [[ "$REF_TYPE" == "tag" ]];then
             TAG="$REF_NAME"
           else
-            TAG="v0.1.68"
+            TAG="v0.1.69"
           fi
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][a-zA-Z0-9.]+)?$ ]]
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -113,7 +113,7 @@ jobs:
           node-version: '22'
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.3'
+          go-version: '1.27.5'
       - name: Install frontend packages
         run: npm ci --prefix frontend
       - name: Check and build Svelte UI

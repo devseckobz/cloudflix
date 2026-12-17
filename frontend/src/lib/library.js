@@ -28,7 +28,7 @@ export function countDownloading(movies){
  return movies.filter(m=>m.status==='downloading').length
 }
 
-/** @param {{hash:string,status:string,progress:number,completed:number,title:string,year:string,genre:string,poster:string,backdrop:string,rating:number,size:number,error?:string,converted?:boolean}[]} movies */
+/** @param {{hash:string,status:string,progress:number,completed:number,title:string,year:string,genre:string,poster:string,backdrop:string,rating:number,size:number,error?:string,converted?:boolean,files?:unknown[]}[]} movies */
 export function movieSignature(movies){
- return JSON.stringify(movies.map(m=>[m.hash,m.status,m.progress,m.completed,m.title,m.year,m.genre,m.poster,m.backdrop,m.rating,m.size,m.error||'',Boolean(m.converted)]))
+ return JSON.stringify(movies.map(m=>[m.hash,m.status,m.progress,m.completed,m.title,m.year,m.genre,m.poster,m.backdrop,m.rating,m.size,m.error||'',Boolean(m.converted),m.files]))
 }

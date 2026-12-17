@@ -1,0 +1,16 @@
+**
+!go.mod
+!go.sum
+!cmd/
+!internal/
+internal/mediatools/payload/*
+!internal/mediatools/payload/README.txt
+!frontend/
+frontend/node_modules/
+frontend/dist/
+!static/
+static/dist/*
+!static/dist/.gitkeep
+!installer/
+!scripts/
+**/.env*

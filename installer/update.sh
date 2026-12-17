@@ -102,7 +102,7 @@ verify_port80(){
 
 fetch(){
  if command -v curl >/dev/null;then
-   curl -fL --connect-timeout 15 --retry 3 --silent --show-error "$1" -o "$2"
+   curl --proto '=https' -fL --connect-timeout 15 --max-time 300 --retry 3 --silent --show-error "$1" -o "$2"
  else
    wget -q --timeout=30 --tries=3 -O "$2" "$1"
  fi
@@ -218,7 +218,8 @@ ASSET="cloudflix-linux-$ARCH.tar.gz"
 info "Downloading $ASSET"
 fetch "$BASE/$ASSET" "$work/$ASSET" || die "Release download failed."
 fetch "$BASE/$ASSET.sha256" "$work/$ASSET.sha256" || die "Release checksum download failed."
-(cd "$work" && sha256sum -c "$ASSET.sha256") || die "Checksum mismatch. Update aborted."
+actual="$(cd "$work" && sha256sum -- "$ASSET")" || die "Cannot hash release."
+[[ "$actual" == "$(<"$work/$ASSET.sha256")" ]] || die "Checksum mismatch. Update aborted."
 tar -xzf "$work/$ASSET" -C "$work" cloudflix
 [[ -f "$work/cloudflix" ]] || die "Release archive did not contain the Cloudflix binary."
 # Plan and validate every file change before taking the service offline.

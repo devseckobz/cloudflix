@@ -21,6 +21,9 @@ const (
  hlsSessionLimit=32
  hlsSessionIdle=3*time.Hour
  hlsSegmentLimit=4<<20
+ hlsCacheBytes=8<<20
+ hlsCacheEntries=12
+ hlsCacheTTL=time.Minute
 )
 
 type hlsPlayback struct{
@@ -30,11 +33,12 @@ type hlsPlayback struct{
  segments int
  audio *ffStream
  height int
+ quality int
  used time.Time
 }
 
 func (playback *hlsPlayback) sameSource(other *hlsPlayback)bool{
- if playback.hash!=other.hash||playback.path!=other.path||!os.SameFile(playback.source,other.source)||
+ if playback.hash!=other.hash||playback.path!=other.path||playback.quality!=other.quality||!os.SameFile(playback.source,other.source)||
   playback.source.Size()!=other.source.Size()||!playback.source.ModTime().Equal(other.source.ModTime()){return false}
  if playback.audio==nil||other.audio==nil{return playback.audio==nil&&other.audio==nil}
  return playback.audio.Index==other.audio.Index
@@ -90,6 +94,13 @@ func allowHLSRequest(w http.ResponseWriter,r *http.Request)bool{
 func (a *application) compatibilityPlaylist(w http.ResponseWriter,r *http.Request){
  if !allowHLSRequest(w,r){return}
  if a.playback==nil{fail(w,503,"The media converter is unavailable.");return}
+ quality:=720
+ switch r.URL.Query().Get("quality"){
+ case "","720":
+ case "480":quality=480
+ case "360":quality=360
+ default:fail(w,400,"Invalid stream quality.");return
+ }
  hash,path:=r.PathValue("hash"),r.URL.Query().Get("path")
  source,err:=a.verifiedVideoSource(hash,path)
  if err!=nil{fail(w,404,err.Error());return}
@@ -130,7 +141,7 @@ func (a *application) compatibilityPlaylist(w http.ResponseWriter,r *http.Reques
  }
  id,err:=randomToken()
  if err!=nil{fail(w,500,"Unable to open a playback playlist.");return}
- playback:=&hlsPlayback{hash:hash,path:path,source:stat,duration:duration,segments:hlsSegmentCount(duration),audio:audio,height:video.Height}
+ playback:=&hlsPlayback{hash:hash,path:path,source:stat,duration:duration,segments:hlsSegmentCount(duration),audio:audio,height:video.Height,quality:quality}
  id=a.playback.registerHLS(id,playback)
 
  var playlist strings.Builder
@@ -149,6 +160,46 @@ func (a *application) compatibilityPlaylist(w http.ResponseWriter,r *http.Reques
 }
 
 type hlsSegmentBuffer struct{data bytes.Buffer}
+
+// A playback object identifies one source revision, audio track and quality.
+// Only look here after the handler has rechecked ownership and the open file.
+type hlsSegment struct{
+ playback *hlsPlayback
+ index int
+ expires time.Time
+ data []byte
+}
+
+func (m *mkvManager) cachedSegment(playback *hlsPlayback,index int)[]byte{
+ m.mu.Lock()
+ defer m.mu.Unlock()
+ for _,s:=range m.segments{
+  if s.playback==playback && s.index==index && time.Now().Before(s.expires){return s.data}
+ }
+ return nil
+}
+
+func (m *mkvManager) rememberSegment(playback *hlsPlayback,index int,data []byte){
+ if len(data)==0 || cap(data)>hlsCacheBytes{return}
+ m.mu.Lock()
+ defer m.mu.Unlock()
+ // A removal or eviction during encoding must not put the movie back.
+ live:=false
+ for _,stream:=range m.hls{if stream==playback{live=true;break}}
+ if !live{return}
+ now:=time.Now()
+ remaining:=hlsCacheBytes-cap(data)
+ // Most recent first. Charge the full backing buffer, including spare capacity.
+ next:=make([]hlsSegment,1,hlsCacheEntries)
+ next[0]=hlsSegment{playback,index,now.Add(hlsCacheTTL),data}
+ for _,s:=range m.segments{
+  if len(next)>=hlsCacheEntries{break}
+  if !now.Before(s.expires) || cap(s.data)>remaining || (s.playback==playback && s.index==index){continue}
+  remaining-=cap(s.data)
+  next=append(next,s)
+ }
+ m.segments=next
+}
 
 func (b *hlsSegmentBuffer)Write(p []byte)(int,error){
  // A named field keeps bytes.Buffer.ReadFrom from bypassing the limit in io.Copy.
@@ -194,6 +245,7 @@ func (a *application) compatibilitySegment(w http.ResponseWriter,r *http.Request
 }
 
 func (a *application) encodeHLSSegment(parent context.Context,source *os.File,playback *hlsPlayback,index int)([]byte,int,error){
+ if data:=a.playback.cachedSegment(playback,index);data!=nil{return data,200,nil}
  ctx,cancel:=context.WithTimeout(parent,40*time.Second)
  defer cancel()
  select{
@@ -203,6 +255,8 @@ func (a *application) encodeHLSSegment(parent context.Context,source *os.File,pl
   return nil,503,errors.New("The media converter is busy.")
  }
  if ctx.Err()!=nil{return nil,503,errors.New("The media converter is busy.")}
+ // A concurrent request may have finished this segment while we waited.
+ if data:=a.playback.cachedSegment(playback,index);data!=nil{return data,200,nil}
  plan:=planTranscode(hostMemoryProfile(),playback.height,true)
  if plan.Refuse!=""{return nil,503,errors.New(plan.Refuse)}
  ffmpeg,err:=mediatools.Resolve(a.dataDir,"ffmpeg")
@@ -210,8 +264,10 @@ func (a *application) encodeHLSSegment(parent context.Context,source *os.File,pl
  args:=[]string{"-nostdin","-v","error","-xerror","-threads",strconv.Itoa(min(2,plan.Threads)),
   "-ss",strconv.Itoa(index*hlsSegmentSeconds),"-i","/proc/self/fd/3","-map","0:v:0","-sn","-dn",
   "-t",strconv.FormatFloat(playback.segmentDuration(index),'f',6,64),"-r","30"}
- args=compatibilityVideoArgs(args,plan.Threads)
- args=compatibilityAudioArgs(args,playback.audio,0,false)
+ args=streamVideoArgs(args,plan.Threads,playback.quality)
+ audioRate:="160k"
+ if playback.quality==360 || playback.quality==480{audioRate="96k"}
+ args=streamAudioArgs(args,playback.audio,0,false,audioRate)
  if playback.audio!=nil{args=append(args,"-ar","48000")}
  args=append(args,"-muxdelay","0","-muxpreload","0","-f","mpegts","pipe:1")
  cmd,err:=mkvCommand(ctx,ffmpeg,source,args...)
@@ -221,5 +277,7 @@ func (a *application) encodeHLSSegment(parent context.Context,source *os.File,pl
  if err=cmd.Run();err!=nil||data.data.Len()==0{
   return nil,422,errors.New("Unable to generate this playback segment.")
  }
- return data.data.Bytes(),200,nil
+ result:=data.data.Bytes()
+ a.playback.rememberSegment(playback,index,result)
+ return result,200,nil
 }

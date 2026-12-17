@@ -14,6 +14,8 @@ The installer aborts if TCP port 80 is occupied, asks you to set a 6-digit PIN, 
 
 ## Features
 
+- **Phone playback** — Auto quality starts with the original file where supported and steps down when playback stalls. Use the quality menu to choose Original, 720p, 480p or 360p Data saver. Lower resolutions use the server's on-demand encoder. Switching preserves playback position and a manual choice lasts until the player closes.
+
 - **Downloads:** metadata is fetched before any movie content; only `.mp4`, `.mkv` and `.srt` files are selected, and magnets without an MP4/MKV are rejected.
 - **Capacity:** the Downloader shows free disk space; capacity is checked before download and again on resume, reserving unfinished and paused jobs plus a 64 MB safety margin. If the movie will not fit or disk space cannot be read, the queue shows an error and starts nothing.
 - **Home and queue:** posters, release years, TMDB genres, search, 10 movies per page. Queue Files lists included filenames (memory-only; re-fetched from peers after restart) and rejected torrents never download payload; Copy magnet sits next to Delete.
@@ -44,7 +46,16 @@ wget -qO- https://raw.githubusercontent.com/devseckobz/cloudflix/main/installer/
 
 ## Local development (Windows + WSL Debian)
 
-Node.js 22 on Windows and Go 1.27.3 in WSL Debian. The backend is Linux-only: MKV preparation uses `/proc/self/fd` and needs `ffmpeg`/`ffprobe` (Debian package `ffmpeg`).
+Use Node.js 22 on Windows and Go 1.27.5 in WSL Debian. The Linux backend uses `/proc/self/fd` for MKV preparation and needs `ffmpeg`/`ffprobe` (Debian package `ffmpeg`).
+
+Run the test suite from the repository root with Docker Desktop in Linux container mode.
+The image includes Node, Go, SQLite, system FFmpeg and the pinned release media tools.
+The first build compiles FFmpeg and x264. Rebuild after editing the source.
+
+```powershell
+docker build -f scripts/test.Dockerfile -t cloudflix-test .
+if ($LASTEXITCODE -eq 0) { docker run --rm cloudflix-test }
+```
 
 ```powershell
 npm.cmd ci --prefix frontend

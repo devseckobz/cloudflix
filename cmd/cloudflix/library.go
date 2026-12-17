@@ -7,12 +7,11 @@ import (
  "database/sql"
  "encoding/json"
  "fmt"
- "io"
  "log"
  "math"
  "os"
- "os/exec"
  "path/filepath"
+ "slices"
  "strconv"
  "strings"
 )
@@ -201,11 +200,10 @@ func verifyCopiedLibraryVideo(ctx context.Context,ffprobe string,source,output *
 }
 
 func libraryVideoDigest(ctx context.Context,ffprobe string,file *os.File)(string,bool){
- if _,err:=file.Seek(0,io.SeekStart);err!=nil{return "",false}
- cmd:=exec.CommandContext(ctx,ffprobe,"-v","error","-select_streams","v:0","-show_packets","-show_streams",
+ cmd,err:=mkvCommand(ctx,ffprobe,file,"-v","error","-select_streams","v:0","-show_packets","-show_streams",
   "-show_data_hash","sha256","-show_entries","packet=data_hash:stream=extradata_hash",
   "-of","compact","-i","/proc/self/fd/3")
- cmd.ExtraFiles=[]*os.File{file}
+ if err!=nil{return "",false}
  var diagnostic boundedCommandOutput
  cmd.Stderr=&diagnostic
  pipe,err:=cmd.StdoutPipe()
@@ -238,12 +236,11 @@ func libraryVideoDigest(ctx context.Context,ffprobe string,file *os.File)(string
 }
 
 func verifyLibraryFrames(ctx context.Context,ffprobe string,file *os.File,original float64,requireVideo bool,options ...string)bool{
- if _,err:=file.Seek(0,io.SeekStart);err!=nil{return false}
  args:=[]string{"-v","error","-err_detect","explode","-threads",strconv.Itoa(transcodeThreads()),"-count_frames"}
  args=append(args,options...)
  args=append(args,"-show_entries","stream=codec_type,codec_name,nb_read_frames:format=duration","-of","json","-i","/proc/self/fd/3")
- cmd:=exec.CommandContext(ctx,ffprobe,args...)
- cmd.ExtraFiles=[]*os.File{file}
+ cmd,err:=mkvCommand(ctx,ffprobe,file,args...)
+ if err!=nil{return false}
  var output,diagnostic boundedCommandOutput
  cmd.Stdout,cmd.Stderr=&output,&diagnostic
  if err:=cmd.Run();err!=nil || diagnostic.data.Len()!=0{return false}
@@ -413,6 +410,10 @@ func (e *engine) cancelPlaybackLocked(item *entry,owned []string){
  if e.playback==nil{return}
  e.playback.mu.Lock()
  defer e.playback.mu.Unlock()
+ for id,stream:=range e.playback.hls{
+  if stream.hash==item.hash{delete(e.playback.hls,id)}
+ }
+ e.playback.segments=slices.DeleteFunc(e.playback.segments,func(s hlsSegment)bool{return s.playback.hash==item.hash})
  for _,path:=range owned{
   if !strings.EqualFold(filepath.Ext(path),".mkv"){continue}
   key:=mkvKey(item.hash,path)

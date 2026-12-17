@@ -93,11 +93,11 @@ test('MKV playback uses the verified original and conversion is opt-in',()=>{
  assert.match(footer,/\{#each playbackTracks as sub,i \(sub\.path\)\}/)
 })
 
-test('the player reports loading after a seek and listens for media readiness',()=>{
+test('the player leaves buffering indicators to native controls and retains stall recovery',()=>{
  assert.match(footer,/onseeking=\{handlePlaybackLoading\}/)
  assert.match(footer,/onwaiting=\{handlePlaybackLoading\}/)
  assert.match(footer,/onseeked=\{handlePlaybackReady\}/)
- assert.match(footer,/oncanplay=\{handlePlaybackReady\}/)
- assert.match(footer,/class="cinema-playback-status" role="status"[\s\S]*Loading seek position…/)
- assert.match(component,/playbackLoading=position===undefined\?'loading':'seeking'/)
+ assert.match(footer,/onplaying=\{handlePlaybackReady\}/)
+ assert.match(component,/event\.type==='waiting'.*scheduleRecovery\(video\)/)
+ assert.doesNotMatch(footer,/cinema-playback-status|Loading seek position|Buffering video/)
 })

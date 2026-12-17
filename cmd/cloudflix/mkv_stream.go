@@ -124,8 +124,18 @@ func (a *application) streamCompatibleMKV(w http.ResponseWriter,r *http.Request)
 }
 
 func compatibilityVideoArgs(args []string,threads int)[]string{
- return append(args,"-vf","scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-  "-c:v","libx264","-preset","ultrafast","-tune","zerolatency","-crf","23","-maxrate","3M","-bufsize","3M",
+ return streamVideoArgs(args,threads,720)
+}
+
+func streamVideoArgs(args []string,threads,quality int)[]string{
+ width,height,rate:=1280,720,"3M"
+ switch quality{
+ case 480:width,height,rate=854,480,"1050k"
+ case 360:width,height,rate=640,360,"520k"
+ }
+ scale:="scale=w='min("+strconv.Itoa(width)+",iw)':h='min("+strconv.Itoa(height)+",ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
+ return append(args,"-vf",scale,
+  "-c:v","libx264","-preset","ultrafast","-tune","zerolatency","-crf","23","-maxrate",rate,"-bufsize",rate,
   "-pix_fmt","yuv420p","-threads",strconv.Itoa(threads))
 }
 

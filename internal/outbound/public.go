@@ -14,6 +14,10 @@ import (
 var ErrBlocked = errors.New("outbound address is not public")
 
 var blocked = []netip.Prefix{
+ netip.MustParsePrefix("::/96"),
+ netip.MustParsePrefix("64:ff9b::/96"),
+ netip.MustParsePrefix("64:ff9b:1::/48"),
+ netip.MustParsePrefix("2002::/16"),
  netip.MustParsePrefix("0.0.0.0/8"),
  netip.MustParsePrefix("100.64.0.0/10"),
  netip.MustParsePrefix("169.254.0.0/16"),
@@ -31,7 +35,7 @@ var blocked = []netip.Prefix{
 
 func Allowed(ip netip.Addr) bool {
  ip = ip.Unmap()
- if !ip.IsValid() || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+ if !ip.IsValid() || ip.Zone()!="" || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
   return false
  }
  for _,p:=range blocked {if p.Contains(ip) {return false}}
@@ -46,12 +50,16 @@ func DialContext(ctx context.Context, network, address string) (net.Conn,error) 
  resolved,err:=net.DefaultResolver.LookupIPAddr(ctx,host)
  if err!=nil{return nil,err}
  dialer:=net.Dialer{Timeout:8*time.Second}
+ var lastErr error
  for _,ipAddr:=range resolved {
   ip,ok:=netip.AddrFromSlice(ipAddr.IP)
   if !ok || !Allowed(ip){continue}
-  conn,err:=dialer.DialContext(ctx,network,net.JoinHostPort(ip.String(),port))
+  conn,err:=dialer.DialContext(ctx,network,net.JoinHostPort(ip.Unmap().String(),port))
   if err==nil{return conn,nil}
+  lastErr=err
+  if ctx.Err()!=nil{return nil,ctx.Err()}
  }
+ if lastErr!=nil{return nil,lastErr}
  return nil,ErrBlocked
 }
 

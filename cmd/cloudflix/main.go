@@ -12,6 +12,7 @@ import (
  "fmt"
  "io"
  "log"
+ "mime"
  "net"
  "net/http"
  "net/url"
@@ -145,7 +146,10 @@ func securityHeaders(next http.Handler)http.Handler{
   if r.Method=="POST" || r.Method=="PUT" || r.Method=="PATCH" || r.Method=="DELETE" {
    // A bodyless DELETE has no JSON payload to validate; the Origin check below
    // still applies, and browsers cannot issue a cross-site DELETE without CORS.
-   if (r.Method!="DELETE" || r.ContentLength!=0) && !strings.HasPrefix(r.Header.Get("Content-Type"),"application/json"){http.Error(w,"expected application/json",415);return}
+   if r.Method!="DELETE" || r.ContentLength!=0{
+    kind,_,err:=mime.ParseMediaType(r.Header.Get("Content-Type"))
+    if err!=nil || kind!="application/json"{http.Error(w,"expected application/json",415);return}
+   }
    if origin:=r.Header.Get("Origin");origin!=""{
     if !sameOriginHost(origin,r.Host){http.Error(w,"forbidden origin",403);return}
    }
@@ -238,9 +242,9 @@ func (a *application) login(w http.ResponseWriter,r *http.Request){
   fail(w,429,"Too many incorrect PIN attempts. Try again in 15 minutes.")
   return
  }
+ var hash string
  valid:=false
  if pinPattern.MatchString(req.PIN){
-  var hash string
   if err:=a.db.QueryRow("SELECT password_hash FROM users WHERE id=1 AND pin_enabled=1").Scan(&hash);err==nil{
    matched,err:=argon2id.ComparePasswordAndHash(req.PIN,hash)
    valid=err==nil && matched
@@ -251,14 +255,23 @@ func (a *application) login(w http.ResponseWriter,r *http.Request){
   fail(w,401,"Incorrect PIN")
   return
  }
- if err:=a.clearPinFailures();err!=nil{fail(w,500,"Authentication unavailable");return}
- a.issueSession(w,r)
+ a.issueSession(w,r,hash)
 }
-func (a *application) issueSession(w http.ResponseWriter,r *http.Request){
+func (a *application) issueSession(w http.ResponseWriter,r *http.Request,verifiedHash string){
  token,err:=randomToken();if err!=nil{fail(w,500,"session error");return}
  now:=time.Now()
  expiration:=now.Add(sessionLifetime)
- if _,err=a.db.Exec("INSERT INTO sessions(token_hash,expires_at,ip,user_agent,created_at,last_seen) VALUES(?,?,?,?,?,?)",hashToken(token),expiration.Unix(),ipAddress(r),userAgent(r),now.Unix(),now.Unix());err!=nil{fail(w,500,"session error");return}
+ // The administrator can reset the PIN in a separate process during Argon2.
+ // Bind issuance to the checked hash in the same write that creates the row.
+ tx,err:=a.db.BeginTx(r.Context(),nil)
+ if err!=nil{fail(w,500,"session error");return}
+ defer tx.Rollback()
+ result,err:=tx.Exec("INSERT INTO sessions(token_hash,expires_at,ip,user_agent,created_at,last_seen) SELECT ?,?,?,?,?,? FROM users WHERE id=1 AND pin_enabled=1 AND password_hash=?",hashToken(token),expiration.Unix(),ipAddress(r),userAgent(r),now.Unix(),now.Unix(),verifiedHash)
+ if err!=nil{fail(w,500,"session error");return}
+ if n,err:=result.RowsAffected();err!=nil || n!=1{fail(w,401,"PIN changed. Sign in again.");return}
+ if _,err=tx.Exec("UPDATE pin_attempts SET failures=0,locked_until=0 WHERE id=1");err!=nil{fail(w,500,"session error");return}
+ if _,err=tx.Exec("DELETE FROM sessions WHERE expires_at<=?",now.Unix());err!=nil{fail(w,500,"session error");return}
+ if err=tx.Commit();err!=nil{fail(w,500,"session error");return}
  http.SetCookie(w,&http.Cookie{Name:"cloudflix_session",Value:token,Path:"/",HttpOnly:true,Secure:secureRequest(r),SameSite:http.SameSiteStrictMode,Expires:expiration})
  respond(w,200,map[string]bool{"ok":true})
 }
@@ -269,7 +282,9 @@ func secureRequest(r *http.Request)bool{
  return addr!=nil && addr.IsLoopback() && r.Header.Get("X-Forwarded-Proto")=="https"
 }
 func (a *application) logout(w http.ResponseWriter,r *http.Request){
- if cookie,err:=r.Cookie("cloudflix_session");err==nil{_,_=a.db.Exec("DELETE FROM sessions WHERE token_hash=?",hashToken(cookie.Value))}
+ if cookie,err:=r.Cookie("cloudflix_session");err==nil{
+  if _,err=a.db.Exec("DELETE FROM sessions WHERE token_hash=?",hashToken(cookie.Value));err!=nil{fail(w,500,"Unable to sign out. Try again.");return}
+ }
  http.SetCookie(w,&http.Cookie{Name:"cloudflix_session",Path:"/",MaxAge:-1,HttpOnly:true,Secure:secureRequest(r),SameSite:http.SameSiteStrictMode})
  respond(w,200,map[string]bool{"ok":true})
 }
@@ -297,8 +312,8 @@ func (a *application) liveSubscribe()(<-chan []byte,func()){
   go a.liveBroadcast(live)
  }
  last:=live.last
- live.mu.Unlock()
  if last!=nil{select{case updates<-last:default:}}
+ live.mu.Unlock()
  return updates,func(){
   live.mu.Lock()
   delete(live.subscribers,updates)
@@ -355,6 +370,8 @@ func (a *application) events(w http.ResponseWriter,r *http.Request){
  flusher,ok:=w.(http.Flusher);if !ok{fail(w,500,"stream unavailable");return}
  updates,unsubscribe:=a.liveSubscribe()
  defer unsubscribe()
+ controller:=http.NewResponseController(w)
+ defer controller.SetWriteDeadline(time.Time{})
  for{
   select{
   case <-r.Context().Done():return
@@ -363,12 +380,15 @@ func (a *application) events(w http.ResponseWriter,r *http.Request){
    // Check only the indexed session row, without writing to last_seen.
    var valid int
    err:=a.db.QueryRowContext(r.Context(),"SELECT 1 FROM sessions WHERE token_hash=? AND expires_at>?",sum,time.Now().Unix()).Scan(&valid)
+   _=controller.SetWriteDeadline(time.Now().Add(30*time.Second))
    if errors.Is(err,sql.ErrNoRows){
     if _,err:=io.WriteString(w,"event: session-ended\ndata: {}\n\n");err==nil{flusher.Flush()}
     return
    }
    if err!=nil{return}
-   if _,err:=fmt.Fprintf(w,"data: %s\n\n",payload);err!=nil{return}
+   if _,err:=io.WriteString(w,"data: ");err!=nil{return}
+   if _,err:=w.Write(payload);err!=nil{return}
+   if _,err:=io.WriteString(w,"\n\n");err!=nil{return}
    flusher.Flush()
   }
  }

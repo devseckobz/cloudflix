@@ -61,6 +61,7 @@ type mkvManager struct {
  slot chan struct{}
  audioProbes chan struct{}
  hls map[string]*hlsPlayback
+ segments []hlsSegment
 }
 type ffStream struct{
  Index int `json:"index"`
@@ -530,6 +531,9 @@ func mkvCommand(ctx context.Context,exe string,source *os.File,args ...string)(*
  // The /proc/self/fd/3 input stays inside an os.Root capability and remains
  // seekable. Reset the shared offset before starting each external tool.
  if _,err:=source.Seek(0,io.SeekStart);err!=nil{return nil,err}
+ // Distro tools may enable network access and playlist demuxers that are
+ // absent from the bundled build. Match the supported movie inputs here.
+ args=append([]string{"-protocol_whitelist","file","-format_whitelist","matroska,webm,mov,mp4,m4a,3gp,3g2,mj2"},args...)
  cmd:=exec.CommandContext(ctx,exe,args...)
  cmd.ExtraFiles=[]*os.File{source}
  cmd.Stderr=io.Discard
@@ -628,6 +632,10 @@ func (stream ffStream) audioTitle()string{
 }
 
 func compatibilityAudioArgs(args []string,audio *ffStream,output int,copyAAC bool)[]string{
+ return streamAudioArgs(args,audio,output,copyAAC,"160k")
+}
+
+func streamAudioArgs(args []string,audio *ffStream,output int,copyAAC bool,rate string)[]string{
  if audio==nil{return args}
  spec:=":a:"+strconv.Itoa(output)
  args=append(args,"-map","0:"+strconv.Itoa(audio.Index))
@@ -635,7 +643,7 @@ func compatibilityAudioArgs(args []string,audio *ffStream,output int,copyAAC boo
  if copyAAC && strings.EqualFold(audio.CodecName,"aac") && strings.EqualFold(audio.Profile,"LC") && audio.Channels>0 && audio.Channels<=2{
   return append(args,"-c"+spec,"copy")
  }
- return append(args,"-c"+spec,"aac","-profile"+spec,"aac_low","-ac"+spec,"2","-b"+spec,"160k")
+ return append(args,"-c"+spec,"aac","-profile"+spec,"aac_low","-ac"+spec,"2","-b"+spec,rate)
 }
 
 func (a *application) convertMKVVideo(ctx context.Context,ffmpeg string,source *os.File,job *mkvJob,duration string,args ...string)error{

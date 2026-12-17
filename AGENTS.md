@@ -2,7 +2,8 @@
 
 Self-hosted movie downloader. Go backend (`cmd/cloudflix`, `internal/`) with an
 embedded Svelte 5 SPA (`frontend/` → `static/dist`). Linux-only at runtime;
-development happens on Windows via WSL Debian.
+development happens on Windows. Use Docker Desktop with Linux containers for
+testing so test dependencies stay out of the host and WSL Debian.
 
 ## "commit it" means: bump the version, commit, and push
 
@@ -81,24 +82,23 @@ not the whole list.
 
 ## Pre-commit gates
 
-All must pass before committing. Go runs inside WSL; Node runs natively.
+All must pass before committing. Use Docker for testing, including Go, Node,
+media integration, race tests and installer fixtures. Install missing packages
+in `scripts/test.Dockerfile`, never in the user's WSL distro. Run from the repo
+root. Rebuild after edits so the image contains the current working tree.
 
 ```powershell
-# Go (no Go on the Windows host — always go through WSL)
-wsl -d Debian -- bash -lc 'cd /mnt/d/cloudflix && go build ./... && go vet ./... && go test ./... -count 1'
-wsl -d Debian -- bash -lc 'cd /mnt/d/cloudflix && go test -race ./cmd/cloudflix -count 1'
-
-# Frontend
-npm.cmd run check --prefix frontend      # must be 0 errors AND 0 warnings
-npm.cmd test --prefix frontend           # must never shrink (currently 102/102)
-npm.cmd run build --prefix frontend      # writes static/dist
-
-# Shell scripts (mirrors the CI step)
-wsl -d Debian -- bash -lc 'cd /mnt/d/cloudflix && set -o pipefail && git ls-files -z -- installer/\*.sh scripts/build-media-tools.sh | xargs -0 -n 1 bash -n'
+docker build -f scripts/test.Dockerfile -t cloudflix-test .
+if ($LASTEXITCODE -eq 0) { docker run --rm cloudflix-test }
 ```
 
-If `npm.cmd test` fails with `spawn EPERM`, run each file directly instead:
-`node frontend/tests/<name>.test.mjs`.
+`scripts/test-container.sh` runs the frontend check (0 errors and 0 warnings),
+tests (never shrink the suite, currently 119) and build, Go build, vet, uncached tests and
+race tests, Bash syntax checks and the non-root updater rollback fixture.
+The image builds the pinned release media tools so payload tests can run.
+Use `docker run --rm cloudflix-test go test ./cmd/cloudflix -run TestName -count 1`
+for a focused check. Keep the full gates before committing. Run browser checks
+on the Windows host against the built bundle as described below.
 
 ## Repo conventions that bite
 

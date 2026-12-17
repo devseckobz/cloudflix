@@ -205,6 +205,17 @@ assert_restored(){
  [[ "$(sqlite3 "$FIXTURE/data/cloudflix.db" 'SELECT password_hash FROM users; SELECT id FROM sessions; SELECT value FROM settings;')" == $'legacy-wal-password\nlegacy-wal-session\nsaved' ]]
 }
 
+# A valid checksum for another file cannot certify the candidate archive.
+fixture wrong-checksum
+mv "$work/release/$asset.sha256" "$work/release/expected"
+sha256sum "$work/release/cloudflix" > "$work/release/$asset.sha256"
+if run_update wrong-checksum;then exit 1;fi
+grep -Fq 'Checksum mismatch' "$FIXTURE/output"
+[[ ! -e "$FIXTURE/events" ]]
+assert_restored
+mv "$work/release/expected" "$work/release/$asset.sha256"
+echo 'PASS: wrong-checksum'
+
 for scenario in invalid fragment dropin stop status pin-set reload start health foreign-health inactive-health signal noninteractive inactive;do
  before=active noninteractive=0
  if [[ "$scenario" == inactive ]];then before=inactive;fi

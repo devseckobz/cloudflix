@@ -223,7 +223,9 @@ func TestIssueSessionRecordsClientAndLastSeen(t *testing.T){
  request.RemoteAddr="198.51.100.20:54321"
  request.Header.Set("User-Agent","CloudflixTest/2.0")
  recorder:=httptest.NewRecorder()
- a.issueSession(recorder,request)
+ if err:=ensurePINSchema(db);err!=nil{t.Fatal(err)}
+ if _,err:=db.Exec("INSERT INTO users(id,password_hash,pin_enabled) VALUES(1,'verified',1)");err!=nil{t.Fatal(err)}
+ a.issueSession(recorder,request,"verified")
  if recorder.Code!=http.StatusOK{t.Fatalf("issue failed: %d %s",recorder.Code,recorder.Body.String())}
  cookies:=recorder.Result().Cookies()
  if len(cookies)!=1{t.Fatalf("expected one cookie, got %d",len(cookies))}

@@ -257,6 +257,7 @@
 /* The sticky topbar keeps its frosted look while browsing, but a full-viewport
    blur is wasted GPU work while the theater is open: nothing under it is
    visible. Drop the filter (not just the element) during playback. */
+html:has(.theater-open) { overflow: hidden; }
 .app-shell.theater-open .topbar,
 .app-shell.theater-open .mobile-nav {
   backdrop-filter: none;
@@ -1529,26 +1530,6 @@
   object-fit: contain;
   background: #000;
 }
-.cinema-playback-status {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  pointer-events: none;
-}
-.cinema-playback-status span {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--popover);
-  color: var(--foreground);
-  font-size: 12px;
-  line-height: 1.4;
-}
 
 .cinema-player-toolbar {
   display: flex;
@@ -1720,7 +1701,6 @@
 }
 .cinema-player-tv :is(.cinema-caption-select,.cinema-audio-select) { max-width: 240px; }
 .cinema-player-tv .cinema-player-hint,
-.cinema-player-tv .cinema-playback-status span { font-size: 16px; }
 .cinema-player-tv :is(button,input,video):focus,
 .cinema-track-menu-tv [data-slot="select-item"]:focus {
   outline: 3px solid var(--foreground);
@@ -2101,8 +2081,34 @@
   .downloader-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-@media (max-width: 720px) {
+.cinema-quality {
+  height: var(--toolbar-control-height);
+  max-width: 142px;
+  min-width: 0;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  font-size: var(--toolbar-control-font);
+  padding: 0 8px;
+  color: var(--foreground);
+  cursor: pointer;
+}
+
+@media (max-width: 720px), (max-width: 960px) and (max-height: 500px) {
   .sidebar { display: none; }
+  .main { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+  .dashboard-content { padding: 20px 14px 24px; }
+  .page-title { margin-bottom: 16px; }
+  .page-title h1 { font-size: 23px; }
+  .page-title .eyebrow { display: none; }
+  .downloader-heading { margin-bottom: 0; }
+  .settings-panel-intro p, .settings-form .settings-hint { font-size: 13px; }
+  .settings-form input, .magnet-form textarea, .nav-movie-search input { font-size: 16px; }
+  .settings-panel button, .magnet-form button, .tmdb-settings-button, .cleanup-button { min-height: 44px; }
+  .settings-save { width: 100%; }
+  .tmdb-required { grid-template-columns: auto minmax(0,1fr); padding: 12px; margin-bottom: 14px; }
+  .tmdb-required [data-slot="alert-action"] { grid-row: 3; grid-column: 2; justify-self: start; }
+  .tmdb-required [data-slot="alert-description"] { font-size: 13px; }
 
   .mobile-brand {
     display: flex;
@@ -2117,9 +2123,9 @@
   .mobile-brand strong span { color: var(--primary); }
 
   .topbar {
-    height: 58px;
-    min-height: 58px;
-    padding: 0 15px;
+    height: auto;
+    min-height: calc(64px + env(safe-area-inset-top));
+    padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
     gap: 12px;
   }
   .nav-movie-search {
@@ -2127,13 +2133,27 @@
     max-width: 360px;
     flex: 1;
     min-width: 0;
-    height: 36px;
+    height: 44px;
   }
+  .nav-movie-search button { width: 36px; height: 42px; }
   .nav-page-caption { margin-left: auto; margin-right: 0; }
   .topbar-status { display: none; }
 
-  .movie-library { padding: 18px 15px 84px; }
-  .movie-library-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 12px; }
+  .movie-library { padding: 16px 14px 24px; }
+  .movie-library-grid { grid-template-columns: repeat(auto-fill,minmax(min(140px,46%),1fr)); gap: 20px 12px; }
+  .movie-library-card h3 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    height: 2.8em;
+    font-size: 14px;
+    margin: 9px 0 4px;
+  }
+  .movie-library-meta { gap: 4px; font-size: 12px; }
+  .movie-library-tags { gap: 2px; }
+  .movie-year-badge, .movie-genre-badge { font-size: 11px; padding: 2px 3px; }
   .library-pagination-footer { gap: 9px; padding-top: 24px; }
   .library-bottom-pagination button { flex-basis: 36px; width: 36px; height: 36px; }
 
@@ -2153,7 +2173,7 @@
     align-items: stretch;
     justify-content: space-around;
     gap: 2px;
-    padding: 7px 6px calc(7px + env(safe-area-inset-bottom));
+    padding: 6px max(6px,env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));
     border-top: 1px solid var(--border);
     background: color-mix(in oklch, var(--sidebar) 94%, transparent);
     backdrop-filter: blur(12px);
@@ -2170,7 +2190,7 @@
     border-radius: var(--radius-md);
     background: transparent;
     color: var(--muted-foreground);
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
     cursor: pointer;
   }
@@ -2193,9 +2213,11 @@
     font-weight: 700;
   }
 
-  .downloader-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .stat { padding: 11px; gap: 9px; }
-  .stat-icon { flex-basis: 30px; width: 30px; height: 30px; }
+  .downloader-stats { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px; }
+  .downloader-stats .stat { grid-column: span 2; padding: 10px 8px; border-radius: 12px; }
+  .downloader-stats .stat:nth-child(n+4) { grid-column: span 3; }
+  .downloader-stats .stat-icon { display: none; }
+  .downloader-stats .stat span { white-space: normal; line-height: 1.3; font-size: 11px; }
   .stat strong { font-size: 16px; }
   .storage-overview { flex-direction: column; align-items: flex-start; gap: 6px; }
   .storage-overview p { text-align: left; }
@@ -2210,7 +2232,7 @@
      the filter toggles overflow the viewport. */
   .download-queue-tools { width: 100%; flex-wrap: wrap; gap: 9px; }
   .download-queue-filters { flex: 1 1 100%; width: 100%; }
-  .download-queue-filters button { flex: 1; }
+  .download-queue-filters button { flex: 1; min-height: 42px; padding-inline: 3px; }
   .queue-item { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 10px 11px; padding: 11px; }
   .queue-art { flex: 0 0 42px; width: 42px; height: 60px; }
   .queue-item-heading { flex-wrap: wrap; gap: 6px; align-items: flex-start; }
@@ -2220,13 +2242,15 @@
      instead of wrapping inside its own box. flex:1 1 0 makes it take the row
      minus the pill and wrap within that, so the pill never lands on top of it. */
   .queue-item-heading h3 { flex: 1 1 0; font-size: 12.5px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .queue-actions { grid-column: 2; justify-content: flex-end; }
+  .queue-actions { grid-column: 1 / -1; justify-content: stretch; flex-wrap: wrap; }
+  .queue-actions button { min-height: 44px; min-width: 44px; }
+  .queue-actions .queue-watch-button, .queue-actions .queue-files-button { flex: 1; }
 
-  .settings-page { padding: 0 15px; }
+  .settings-page { padding: 20px 14px 24px; }
   .settings-panel { padding: 16px 14px; }
-  .settings-panel-header { flex-wrap: wrap; gap: 12px; }
+  .settings-panel-header { display: grid; grid-template-columns: 38px minmax(0,1fr); gap: 10px 12px; }
   .settings-panel-icon { flex-basis: 38px; width: 38px; height: 38px; }
-  .integration-status { margin-left: 50px; }
+  .settings-panel-header .integration-status { grid-column: 2; justify-self: start; margin: 0; }
   .settings-actions > * { flex: 1; }
   .settings-info { flex-direction: column; align-items: flex-start; gap: 6px; }
   .update-versions { grid-template-columns: 1fr; }
@@ -2243,16 +2267,37 @@
   .session-item-heading h3 { white-space: normal; }
   .session-revoke { width: 100%; justify-content: center; }
 
-  .cinema-player-backdrop { padding: 9px; }
-  .cinema-player-modal { width: 100%; max-height: 94dvh; }
-  .cinema-player-heading { padding: 13px 14px; }
-  .cinema-player-toolbar { padding: 10px 14px; flex-wrap: wrap; gap: 8px; }
-  .cinema-video { max-height: 68dvh; }
-  .cinema-player-actions { margin-left: 0; width: 100%; justify-content: flex-start; gap: 8px; }
-  /* Keep the subtitle picker beside Download and Fullscreen instead of
-     stretching it across the row on a phone. */
-  :is(.cinema-caption-select,.cinema-audio-select) { max-width: 46vw; padding-inline: 10px; }
-  .cinema-download-button, .cinema-fullscreen-button { margin-left: 0; flex: 0 0 auto; }
+  .cinema-player-backdrop { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .cinema-player-modal {
+    width: 100%;
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    border-inline: 0;
+    overscroll-behavior: contain;
+  }
+  .cinema-player-heading { padding: 12px 14px; gap: 10px; }
+  .cinema-player-heading .cinema-player-close { min-width: 44px; min-height: 44px; flex-shrink: 0; }
+  .player-title-group h2 { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+  .cinema-player-toolbar { padding: 12px 14px 16px; flex-direction: column; align-items: stretch; gap: 10px; }
+  .cinema-player-hint { font-size: 12px; flex-wrap: wrap; }
+  .cinema-video { max-height: none; }
+  .cinema-player-actions {
+    --toolbar-control-height: 44px;
+    --toolbar-control-font: 13px;
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    margin: 0;
+    width: 100%;
+    gap: 8px;
+  }
+  .cinema-player-actions > :is(button,select) {
+    max-width: 100%;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    min-height: 44px;
+    padding-inline: 7px;
+  }
+  .cinema-player-actions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 
   .file-inspector { width: 100%; max-height: 93dvh; }
   .file-inspector-header { padding: 14px; }
@@ -2274,7 +2319,35 @@
 
   .auth-card { padding: 28px 20px 24px; }
   .pin-otp-group { gap: 6px; }
-  .pin-otp-slot { width: 40px; height: 50px; font-size: 20px; }
+  .pin-otp-slot { width: clamp(30px, 10.5vw, 44px); height: 50px; font-size: 20px; }
+}
+
+@media (max-width: 370px) {
+  .mobile-brand strong { display: none; }
+  .nav-movie-search { padding-inline: 10px; }
+  .library-bottom-pagination button { flex-basis: 32px; width: 32px; }
+}
+
+@media (max-width: 960px) and (max-height: 500px) and (orientation: landscape) {
+  .mobile-nav button { flex-direction: row; justify-content: center; gap: 7px; min-height: 44px; }
+  .cinema-player-modal:has(.cinema-video-frame) {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) clamp(156px,23vw,216px);
+    grid-template-rows: auto 1fr;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+    overflow: hidden;
+  }
+  .cinema-video-frame { grid-column: 1; grid-row: 1 / -1; display: grid; min-height: 0; }
+  .cinema-video { width: 100%; height: 100%; min-height: 0; min-width: 0; aspect-ratio: auto; }
+  .cinema-player-heading { grid-column: 2; padding: 6px 8px; gap: 4px; min-width: 0; }
+  .player-title-group h2 { font-size: 13px; margin: 0; }
+  .player-title-group p { display: none; }
+  .cinema-player-toolbar { grid-column: 2; padding: 8px; overflow-y: auto; justify-content: flex-start; min-height: 0; }
+  .cinema-player-actions { grid-template-columns: minmax(0,1fr); }
+  .cinema-player-modal:has(.player-error) { grid-template-rows: auto auto 1fr; }
+  .cinema-player-modal .player-error { grid-column: 2; padding: 6px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

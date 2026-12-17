@@ -105,7 +105,7 @@ choose_pin(){
 choose_pin
 
 fetch(){ local src="$1" dst="$2"
- if command -v curl >/dev/null;then curl -fL --connect-timeout 15 --retry 3 --silent --show-error "$src" -o "$dst"
+ if command -v curl >/dev/null;then curl --proto '=https' -fL --connect-timeout 15 --max-time 300 --retry 3 --silent --show-error "$src" -o "$dst"
  else wget -q --timeout=30 --tries=3 -O "$dst" "$src";fi
 }
 work="$(mktemp -d)"
@@ -119,7 +119,8 @@ ASSET="cloudflix-linux-$ARCH.tar.gz"
 info "Downloading $ASSET from GitHub Releases"
 fetch "$BASE/$ASSET" "$work/$ASSET" || die "No release found. Check https://github.com/$REPO/releases"
 fetch "$BASE/$ASSET.sha256" "$work/$ASSET.sha256"
-(cd "$work"; sha256sum -c "$ASSET.sha256") || die "Release integrity check failed"
+actual="$(cd "$work" && sha256sum -- "$ASSET")" || die "Cannot hash release"
+[[ "$actual" == "$(<"$work/$ASSET.sha256")" ]] || die "Release integrity check failed"
 tar -xzf "$work/$ASSET" -C "$work" cloudflix
 [[ -f "$work/cloudflix" ]] || die "Release missing executable"
 if ! id cloudflix >/dev/null 2>&1;then

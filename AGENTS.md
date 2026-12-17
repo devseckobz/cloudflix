@@ -93,7 +93,7 @@ if ($LASTEXITCODE -eq 0) { docker run --rm cloudflix-test }
 ```
 
 `scripts/test-container.sh` runs the frontend check (0 errors and 0 warnings),
-tests (never shrink the suite, currently 119) and build, Go build, vet, uncached tests and
+tests (never shrink the suite, currently 123) and build, Go build, vet, uncached tests and
 race tests, Bash syntax checks and the non-root updater rollback fixture.
 The image builds the pinned release media tools so payload tests can run.
 Use `docker run --rm cloudflix-test go test ./cmd/cloudflix -run TestName -count 1`

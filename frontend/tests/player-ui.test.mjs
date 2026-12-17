@@ -80,16 +80,14 @@ test('subtitle dropdown defaults to None and offers every track',()=>{
  assert.match(footer,/onload=\{syncSubtitleTracks\}/)
 })
 
-test('MKV playback uses the verified original and conversion is opt-in',()=>{
- assert.ok(component.includes("const endpoint='playback/'+encodeURIComponent(attempt.hash)"))
- assert.ok(component.includes("call(endpoint+'/prepare','POST',{path:attempt.path},signal)"))
- assert.match(component,/class="cinema-player-preparing"/)
+test('MKV playback offers direct playback and streaming without a conversion action',()=>{
+ assert.doesNotMatch(component,/prepareMKV|mkvPlaybackPoll|\/prepare['"]|cinema-player-preparing|Convert to MP4/i)
  assert.match(component,/selectedIsMKV/)
  assert.match(component,/playbackVideoURL/)
  assert.match(component,/mediaURL\(selected\.hash,selectedPlayback\.video\.path\)/)
- assert.doesNotMatch(component.slice(component.indexOf(' const openMovie='),component.indexOf(' const closeMovie=')),/prepareMKV/)
- assert.match(footer,/onclick=\{\(\)=>selected&&prepareMKV\(selected\)\}>Convert to MP4/)
- assert.match(component,/mkvPlaybackPoll=setInterval/)
+ assert.match(component,/\/hls\.m3u8\?path=/)
+ assert.match(footer,/onclick=\{downloadOriginal\}/)
+ assert.match(footer,/onclick=\{\(\)=>startCompatibleStream\(\)\}/)
  assert.match(footer,/\{#each playbackTracks as sub,i \(sub\.path\)\}/)
 })
 

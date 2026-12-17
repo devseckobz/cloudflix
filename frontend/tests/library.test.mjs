@@ -2,6 +2,16 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { selectLibraryPage,countDownloading } from '../src/lib/library.js'
 
+test('compact pagination keeps the active page visible at the edges and in the middle',()=>{
+ const list=Array.from({length:84},(_,i)=>({title:'Film',year:'2026',status:'completed',hash:String(i)}))
+ for(const [page,expected] of [[1,[1,2,3]],[2,[1,2,3]],[5,[4,5,6]],[8,[7,8,9]],[9,[7,8,9]]]){
+  const view=selectLibraryPage(list,'',page)
+  assert.deepEqual(view.compactPages,expected)
+  assert.ok(view.compactPages.every(n=>view.pages.includes(n)))
+ }
+ assert.deepEqual(selectLibraryPage(list.slice(0,11),'',2).compactPages,[1,2])
+})
+
 const movies=Array.from({length:28},(_,i)=>({
  hash:String(i).padStart(2,'0'),
  title:'Movie '+String(i+1).padStart(2,'0'),

@@ -9,12 +9,31 @@ export function supportsHLS(video){
  return hasNativeHLS(video)||hasMSE()
 }
 
-/** @param {number} current @param {number} previousWait @param {number} now */
-export function lowerQuality(current,previousWait,now){
- // A second interruption shortly after recovery suggests a sustained deficit.
- if(current===360)return current
- if(current===480||previousWait>0&&now-previousWait<15000)return 360
- return 480
+/** @param {boolean} startup @param {number} started @param {number} previousWait @param {number} now */
+export function directRecovery(startup,started,previousWait,now){
+ // Give the browser at least 600ms to fetch samples after parsing metadata.
+ if(startup)return {delay:Math.max(600,1600-(now-started)),quality:360}
+ // Don't let repeated short interruptions evade the sustained-stall timer.
+ if(previousWait>0&&now-previousWait<15000)return {delay:500,quality:360}
+ return {delay:1800,quality:480}
+}
+
+/** @param {number} bytes @param {number} seconds @param {number|undefined} downlink Mbps */
+export function constrainedSource(bytes,seconds,downlink){
+ // Use the estimate only with a wide margin. The player also checks that
+ // the original has still not produced metadata before switching.
+ return Boolean(downlink&&downlink>0&&downlink<=2&&seconds>=30&&bytes*8/seconds>=downlink*2e6)
+}
+
+/** @param {number} preferred @param {number|undefined} downlink Mbps @param {boolean} recovering */
+export function initialQuality(preferred,downlink,recovering=false){
+ // Use the browser estimate only to choose the first segment. Subsequent
+ // choices belong to the HLS client, which sees actual download times.
+ if(!downlink||downlink<=0)return recovering?240:preferred
+ if(downlink<1.15)return 240
+ if(downlink<2.1)return Math.min(360,preferred)
+ if(downlink<5.5)return Math.min(480,preferred)
+ return preferred
 }
 
 /** @param {TimeRanges} buffered @param {number} position */
@@ -59,7 +78,9 @@ export function attachHLS(video,{url,start,preferNative,onFailure}){
   void import('hls.js/light').then(({default:Hls})=>{
    if(destroyed)return
    if(Hls.isSupported()){
-    player=new Hls({startPosition:start,maxBufferLength:16,backBufferLength:30,enableWorker:false})
+    // Bound speculative downloads even at low bitrates where hls.js's
+    // default byte budget can cover many minutes of on-demand encoding.
+    player=new Hls({startPosition:start,maxBufferLength:20,maxMaxBufferLength:40,backBufferLength:30,enableWorker:false})
     player.on(Hls.Events.ERROR,(_event,data)=>{if(data.fatal&&!destroyed)onFailure()})
     player.loadSource(url)
     player.attachMedia(video)

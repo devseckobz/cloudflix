@@ -132,6 +132,7 @@ func streamVideoArgs(args []string,threads,quality int)[]string{
  switch quality{
  case 480:width,height,rate=854,480,"1050k"
  case 360:width,height,rate=640,360,"520k"
+ case 240:width,height,rate=426,240,"210k"
  }
  scale:="scale=w='min("+strconv.Itoa(width)+",iw)':h='min("+strconv.Itoa(height)+",ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
  return append(args,"-vf",scale,

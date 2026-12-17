@@ -60,6 +60,7 @@ type mkvManager struct {
  jobs map[string]*mkvJob
  slot chan struct{}
  audioProbes chan struct{}
+ probes []playbackProbe
  hls map[string]*hlsPlayback
  segments []hlsSegment
 }

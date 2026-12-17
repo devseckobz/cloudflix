@@ -20,7 +20,9 @@ export function selectLibraryPage(movies,search,requestedPage,pageSize=10){
  const pagesVisible=Math.min(totalPages,5)
  const firstPage=Math.max(1,Math.min(page-2,totalPages-pagesVisible+1))
  const pages=Array.from({length:pagesVisible},(_,i)=>firstPage+i)
- return {movies:filtered.slice(start,start+size),total,totalPages,page,pages,from:total?start+1:0,to:Math.min(start+size,total)}
+ const compactStart=Math.max(0,Math.min(page-firstPage-1,pages.length-3))
+ const compactPages=pages.slice(compactStart,compactStart+3)
+ return {movies:filtered.slice(start,start+size),total,totalPages,page,pages,compactPages,from:total?start+1:0,to:Math.min(start+size,total)}
 }
 
 /** @param {{status: string}[]} movies */

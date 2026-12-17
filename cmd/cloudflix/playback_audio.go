@@ -3,6 +3,8 @@ package main
 import (
  "context"
  "net/http"
+ "os"
+ "slices"
  "strings"
  "time"
 
@@ -38,6 +40,55 @@ func audioForPlayback(stream *ffStream)playbackAudio{
  }
 }
 
+// Audio selection and HLS variants inspect the same file. Only reuse metadata
+// after the request has verified ownership and opened the current revision.
+type playbackProbe struct{
+ hash string
+ source os.FileInfo
+ parsed ffProbe
+ expires time.Time
+}
+
+func sameRevision(a,b os.FileInfo)bool{
+ return os.SameFile(a,b) && a.Size()==b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
+func (a *application) inspectPlayback(w http.ResponseWriter,r *http.Request,source *os.File,stat os.FileInfo,timeout time.Duration)(ffProbe,bool){
+ m:=a.playback
+ hash:=r.PathValue("hash")
+ m.mu.Lock()
+ for _,p:=range m.probes{
+  if p.hash==hash && time.Now().Before(p.expires) && sameRevision(stat,p.source){
+   m.mu.Unlock()
+   return p.parsed,true
+  }
+ }
+ m.mu.Unlock()
+ // Release the inspection slot before writing a potentially large playlist.
+ select{
+ case m.audioProbes<-struct{}{}:
+  defer func(){<-m.audioProbes}()
+ default:fail(w,503,"Video inspection is busy.");return ffProbe{},false
+ }
+ ffprobe,err:=mediatools.Resolve(a.dataDir,"ffprobe")
+ if err!=nil{fail(w,503,"Built-in video inspection is unavailable.");return ffProbe{},false}
+ ctx,cancel:=context.WithTimeout(r.Context(),timeout)
+ defer cancel()
+ parsed,err:=probeVideo(ctx,ffprobe,source)
+ if err!=nil{fail(w,422,err.Error());return ffProbe{},false}
+ if len(parsed.Streams)<=64{
+  m.mu.Lock()
+  now:=time.Now()
+  m.probes=slices.DeleteFunc(m.probes,func(p playbackProbe)bool{
+   return !now.Before(p.expires) || p.hash==hash && os.SameFile(stat,p.source)
+  })
+  if len(m.probes)>=8{m.probes=slices.Delete(m.probes,0,1)}
+  m.probes=append(m.probes,playbackProbe{hash,stat,parsed,now.Add(2*time.Minute)})
+  m.mu.Unlock()
+ }
+ return parsed,true
+}
+
 func (a *application) playbackAudioInfo(w http.ResponseWriter,r *http.Request){
  if r.Method!=http.MethodGet{
   w.Header().Set("Allow",http.MethodGet)
@@ -49,19 +100,10 @@ func (a *application) playbackAudioInfo(w http.ResponseWriter,r *http.Request){
  defer source.Close()
 
  if a.playback==nil{fail(w,http.StatusServiceUnavailable,"Video inspection is unavailable.");return}
- select{
- case a.playback.audioProbes<-struct{}{}:
-  defer func(){<-a.playback.audioProbes}()
- default:
-  fail(w,http.StatusServiceUnavailable,"Video inspection is busy.")
-  return
- }
- ffprobe,err:=mediatools.Resolve(a.dataDir,"ffprobe")
- if err!=nil{fail(w,http.StatusServiceUnavailable,"Built-in video inspection is unavailable.");return}
- ctx,cancel:=context.WithTimeout(r.Context(),4*time.Second)
- defer cancel()
- parsed,err:=probeVideo(ctx,ffprobe,source)
- if err!=nil{fail(w,http.StatusUnprocessableEntity,err.Error());return}
+ stat,err:=source.Stat()
+ if err!=nil{fail(w,404,"Video file is unavailable.");return}
+ parsed,ok:=a.inspectPlayback(w,r,source,stat,4*time.Second)
+ if !ok{return}
  w.Header().Set("Cache-Control","no-store")
  primary:=parsed.defaultAudio()
  info:=audioForPlayback(primary)

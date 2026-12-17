@@ -2,18 +2,21 @@ package main
 
 import (
  "bytes"
+ "compress/gzip"
  "context"
  "crypto/sha256"
  "errors"
  "fmt"
  "math"
  "net/http"
+ "net/url"
  "os"
  "strconv"
  "strings"
  "time"
 
  "github.com/devseckobz/cloudflix/internal/mediatools"
+ "github.com/devseckobz/cloudflix/static"
 )
 
 const (
@@ -38,8 +41,7 @@ type hlsPlayback struct{
 }
 
 func (playback *hlsPlayback) sameSource(other *hlsPlayback)bool{
- if playback.hash!=other.hash||playback.path!=other.path||playback.quality!=other.quality||!os.SameFile(playback.source,other.source)||
-  playback.source.Size()!=other.source.Size()||!playback.source.ModTime().Equal(other.source.ModTime()){return false}
+ if playback.hash!=other.hash||playback.path!=other.path||playback.quality!=other.quality||!sameRevision(playback.source,other.source){return false}
  if playback.audio==nil||other.audio==nil{return playback.audio==nil&&other.audio==nil}
  return playback.audio.Index==other.audio.Index
 }
@@ -91,51 +93,90 @@ func allowHLSRequest(w http.ResponseWriter,r *http.Request)bool{
  return true
 }
 
+// List the suggested starting variant first. The player can then change
+// bitrate on aligned segment boundaries without discarding buffered media.
+// Peak rates include the AAC track, transport overhead and encoder bursts.
+var hlsVariants=[]struct{height,bandwidth int}{
+ {240,460000},{360,920000},{480,1700000},{720,4400000},
+}
+
+func hlsMaster(query url.Values)[]byte{
+ first:=360
+ for _,v:=range hlsVariants{
+  if query.Get("initial")==strconv.Itoa(v.height){first=v.height;break}
+ }
+ params:=url.Values{"path":{query.Get("path")}}
+ for _,key:=range []string{"audio","start"}{
+  if value:=query.Get(key);value!=""{params.Set(key,value)}
+ }
+ var b bytes.Buffer
+ b.WriteString("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-INDEPENDENT-SEGMENTS\n")
+ for _,initial:=range []bool{true,false}{
+  for _,v:=range hlsVariants{
+   if (v.height==first)!=initial{continue}
+   params.Set("quality",strconv.Itoa(v.height))
+   fmt.Fprintf(&b,"#EXT-X-STREAM-INF:BANDWIDTH=%d\nhls.m3u8?%s\n",v.bandwidth,params.Encode())
+  }
+ }
+ return b.Bytes()
+}
+
+func sendPlaylist(w http.ResponseWriter,r *http.Request,data []byte){
+ w.Header().Set("Content-Type","application/vnd.apple.mpegurl")
+ w.Header().Set("Cache-Control","private, no-store")
+ w.Header().Add("Vary","Accept-Encoding")
+ if len(data)>=1024 && static.AcceptsGzip(r.Header.Get("Accept-Encoding")){
+  w.Header().Set("Content-Encoding","gzip")
+  z,_:=gzip.NewWriterLevel(w,gzip.BestSpeed)
+  _,_=z.Write(data)
+  _=z.Close()
+  return
+ }
+ _,_=w.Write(data)
+}
+
 func (a *application) compatibilityPlaylist(w http.ResponseWriter,r *http.Request){
  if !allowHLSRequest(w,r){return}
  if a.playback==nil{fail(w,503,"The media converter is unavailable.");return}
  quality:=720
- switch r.URL.Query().Get("quality"){
+ query:=r.URL.Query()
+ switch query.Get("quality"){
  case "","720":
+ case "auto":quality=0
  case "480":quality=480
  case "360":quality=360
+ case "240":quality=240
  default:fail(w,400,"Invalid stream quality.");return
  }
- hash,path:=r.PathValue("hash"),r.URL.Query().Get("path")
+ hash,path:=r.PathValue("hash"),query.Get("path")
  source,err:=a.verifiedVideoSource(hash,path)
  if err!=nil{fail(w,404,err.Error());return}
  defer source.Close()
  stat,err:=source.Stat()
  if err!=nil||stat.Size()>maxMKVFileSize{fail(w,422,"The video exceeds the streaming limit.");return}
  if r.Method==http.MethodHead{
-  w.Header().Set("Content-Type","application/vnd.apple.mpegurl")
-  w.Header().Set("Cache-Control","private, no-store")
+  sendPlaylist(w,r,nil)
+  return
+ }
+ if quality==0{
+  sendPlaylist(w,r,hlsMaster(query))
   return
  }
 
- select{
- case a.playback.audioProbes<-struct{}{}:
-  defer func(){<-a.playback.audioProbes}()
- default:fail(w,503,"Video inspection is busy.");return
- }
- ffprobe,err:=mediatools.Resolve(a.dataDir,"ffprobe")
- if err!=nil{fail(w,503,"Built-in video inspection is unavailable.");return}
- ctx,cancel:=context.WithTimeout(r.Context(),5*time.Second)
- defer cancel()
- parsed,err:=probeVideo(ctx,ffprobe,source)
- if err!=nil{fail(w,422,err.Error());return}
+ parsed,ok:=a.inspectPlayback(w,r,source,stat,5*time.Second)
+ if !ok{return}
  duration:=parsed.videoDuration()
  video:=parsed.firstVideo()
  if video==nil||duration<=0||duration>24*60*60{fail(w,422,"The movie timeline is unavailable.");return}
  audio:=parsed.defaultAudio()
- if raw:=r.URL.Query().Get("audio");raw!=""{
+ if raw:=query.Get("audio");raw!=""{
   index,err:=strconv.Atoi(raw)
   if err!=nil{fail(w,400,"Invalid audio track.");return}
   audio=parsed.audioByIndex(index)
   if audio==nil{fail(w,400,"Audio track is unavailable for this file.");return}
  }
  start:=0.0
- if raw:=r.URL.Query().Get("start");raw!=""{
+ if raw:=query.Get("start");raw!=""{
   start,err=strconv.ParseFloat(raw,64)
   if err!=nil||!(start>=0&&start<duration){fail(w,400,"Invalid playback position.");return}
  }
@@ -144,7 +185,8 @@ func (a *application) compatibilityPlaylist(w http.ResponseWriter,r *http.Reques
  playback:=&hlsPlayback{hash:hash,path:path,source:stat,duration:duration,segments:hlsSegmentCount(duration),audio:audio,height:video.Height,quality:quality}
  id=a.playback.registerHLS(id,playback)
 
- var playlist strings.Builder
+ var playlist bytes.Buffer
+ playlist.Grow(180*playback.segments)
  target:=int(math.Ceil(max(float64(hlsSegmentSeconds),playback.segmentDuration(playback.segments-1))))
  fmt.Fprintf(&playlist,"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:%d\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n",target)
  if start>0{fmt.Fprintf(&playlist,"#EXT-X-START:TIME-OFFSET=%.3f,PRECISE=YES\n",start)}
@@ -154,9 +196,7 @@ func (a *application) compatibilityPlaylist(w http.ResponseWriter,r *http.Reques
   fmt.Fprintf(&playlist,"#EXTINF:%.6f,\n/api/playback/%s/hls/%s/%d.ts\n",playback.segmentDuration(index),hash,id,index)
  }
  playlist.WriteString("#EXT-X-ENDLIST\n")
- w.Header().Set("Content-Type","application/vnd.apple.mpegurl")
- w.Header().Set("Cache-Control","private, no-store")
- _,_=w.Write([]byte(playlist.String()))
+ sendPlaylist(w,r,playlist.Bytes())
 }
 
 type hlsSegmentBuffer struct{data bytes.Buffer}
@@ -218,7 +258,7 @@ func (a *application) compatibilitySegment(w http.ResponseWriter,r *http.Request
  if err!=nil{fail(w,404,err.Error());return}
  defer source.Close()
  info,err:=source.Stat()
- if err!=nil||!os.SameFile(info,playback.source)||info.Size()!=playback.source.Size()||!info.ModTime().Equal(playback.source.ModTime()){
+ if err!=nil||!sameRevision(info,playback.source){
   fail(w,404,"The movie has changed. Reopen the player.");return
  }
  if r.Method==http.MethodHead{
@@ -267,6 +307,7 @@ func (a *application) encodeHLSSegment(parent context.Context,source *os.File,pl
  args=streamVideoArgs(args,plan.Threads,playback.quality)
  audioRate:="160k"
  if playback.quality==360 || playback.quality==480{audioRate="96k"}
+ if playback.quality==240{audioRate="64k"}
  args=streamAudioArgs(args,playback.audio,0,false,audioRate)
  if playback.audio!=nil{args=append(args,"-ar","48000")}
  args=append(args,"-muxdelay","0","-muxpreload","0","-f","mpegts","pipe:1")

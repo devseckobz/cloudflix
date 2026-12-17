@@ -6,13 +6,12 @@ FFmpeg payload. The test library contained long titles and synthetic media.
 These results describe desktop mobile emulation. A physical phone, Safari,
 cellular handoffs and the production VPS remain untested.
 
-## Playback
+## Playback before adaptive HLS
 
-The original file played directly at first. The player now monitors startup
-buffer growth and sustained waiting events. Auto can switch to on-demand HLS
-at 480p or 360p. It leaves manual quality choices alone. Playback stays on the
-lower setting until another selection or the next movie. Lower resolutions
-trade server encoding work and picture detail for lower network demand.
+In v0.1.69 the original file played directly at first. Auto could switch to
+on-demand HLS at 480p or 360p after a slow start or a sustained wait. The
+player stayed on the lower setting until another selection or the next movie.
+The adaptive HLS measurements below use the same fixture.
 
 Generate the test source with system FFmpeg in the test container.
 
@@ -60,7 +59,7 @@ was 44 pixels high on the phone layouts. At 844×390, the video element
 changed from 802×195 to 650×390, with actions beside it. The 320×568
 portrait video grew from 300×169 to 320×180.
 
-## Follow-up checks
+## v0.1.69 checks
 
 Auto now checks how much playable video has arrived 1.6 seconds after
 metadata loads. On the same throttled link with normal autoplay, the
@@ -105,3 +104,133 @@ All five responses in each run were HTTP 206 with matching bytes.
 Median retry time on loopback was 155.894 ms before caching and 1.423 ms
 afterwards. This measures a repeated range on a warm segment. A new
 segment still needs an encode.
+
+## Adaptive playback follow-up
+
+Auto now hands off to a multi-variant HLS playlist after a slow start or
+repeated waits. It counts time spent fetching metadata toward the startup
+check. A browser connection estimate, if available, can lower the first
+variant. The HLS client then chooses segments at 240p, 360p, 480p or 720p.
+Manual choices stay fixed. In hls.js, forward buffering is capped at about
+40 seconds to limit speculative encoding on a slow or metered link.
+
+### Throttled playback
+
+The following samples used the 65-second fixture above with a 390×844
+viewport. Run from the loaded library with the browser cache disabled.
+Start the clock before clicking a card, use normal autoplay and record
+video events in the capture phase because the initial handoff replaces
+the video element.
+
+```js
+await p.cdp('Network.enable',{})
+await p.cdp('Network.setCacheDisabled',{cacheDisabled:true})
+await p.cdp('Network.emulateNetworkConditions',{offline:false,latency:100,downloadThroughput:81250,uploadThroughput:100000})
+await p.evaluate(()=>{
+ window.stats=[]
+ window.start=performance.now()
+ for(const event of ['waiting','playing','loadedmetadata','error','seeking']){
+  document.addEventListener(event,e=>{
+   if(e.target.tagName!=='VIDEO')return
+   e.target.muted=true
+   stats.push([event,performance.now()-start,e.target.currentTime])
+  },true)
+ }
+})
+await p.click('.movie-library-card >> nth=2')
+await p.waitForFunction(()=>performance.now()-window.start>=40000,undefined,{timeout:45000})
+console.log(await p.evaluate(()=>[stats,document.querySelector('video').currentTime]))
+```
+
+| 650 kbps, 100 ms latency | First playing | Later waiting events | Timeline at 40 s |
+| --- | ---: | ---: | ---: |
+| v0.1.69, 360p | 10.43 s | 5 | 22.50 s |
+| Adaptive, 240p | 6.88 s | 0 | 33.20 s |
+
+To simulate a browser without connection estimates, run the command below
+on the local test page before the click. At the same 650 kbps limit,
+starting the adaptive fallback at 360p yielded one more wait after startup
+in 34 seconds. Starting at 240p after the original struggled yielded none
+in 34 seconds. This simulates a missing API in Chromium, not Safari itself.
+
+```js
+await p.evaluate(()=>Object.defineProperty(navigator,'connection',{configurable:true,value:undefined})&&true)
+```
+
+The lower resolution sacrifices detail. A second profile at 80 ms latency
+used 200,000 bytes/s, 81,250 after 15 seconds and 400,000 after 34 seconds.
+Playback moved from 360p to 240p without a new waiting event over 57 seconds.
+In a separate run going from 81,250 to 500,000 bytes/s at 15 seconds, the
+player requested 360p and 480p playlists after starting at 240p. The visible
+video reached 360p by 44 seconds. These short runs cannot predict long-term
+cellular performance or the encoding capacity of a particular server.
+
+At 568×320, selecting 240p, 360p, 480p, Auto, 720p and Original preserved
+the paused position at 14 seconds. A backward seek in adaptive playback
+resumed past the target at 320×568.
+
+### Playlist delivery
+
+To measure transfer size, generate a two-hour timeline with a gap between
+two copies of the fixture. Use it only for manifest measurements. Register
+`long.mp4` in the test library and use its authenticated URL below.
+
+```sh
+printf "file 'film.mp4'\nduration 7135\nfile 'film.mp4'\n" > playlist
+ffmpeg -loglevel error -f concat -safe 0 -i playlist -c copy -movflags +faststart long.mp4
+url="$base/api/playback/$hash/hls.m3u8?path=long.mp4&quality=480"
+curl -fsS -b "$cookie" "$url" -o /tmp/raw
+curl -fsS -b "$cookie" -H "Accept-Encoding: gzip" "$url" -o /tmp/packed
+wc -c /tmp/raw /tmp/packed
+gzip -dc /tmp/packed | cmp - /tmp/raw
+```
+
+The 1,800-segment playlist measured 306,782 bytes before compression
+and 6,378 bytes with gzip. The decompressed bytes matched.
+
+## Mobile follow-up with multiple tracks
+
+The library fixture used 84 movies. At 320×568 one tap on Next previously
+changed page 1 to page 3 and left the first card 1,198 pixels above the
+viewport. After removing the extra click handler, Next went to page 2 and
+Previous returned to page 1. The first card started 81 pixels from the top
+after each change. The following browser check measured the pagination
+strip at 320, 360, 370, 371, 390, 568 and 844 pixels wide. In each case all
+visible buttons were 44 pixels wide and the strip had no horizontal overflow.
+
+```js
+await p.evaluate(()=>{
+ const nav=document.querySelector('.library-bottom-pagination')
+ const buttons=[...nav.querySelectorAll('button')].filter(b=>b.offsetHeight)
+ return [nav.scrollWidth-nav.clientWidth,buttons.map(b=>b.offsetWidth)]
+})
+```
+
+For the full toolbar, add an external English SRT and a second audio track
+to the fixture. The subtitle and audio options were 44 pixels tall. At
+568×320 the toolbar previously needed 112 pixels of vertical scrolling.
+After placing the Download and Fullscreen icons side by side, no toolbar
+scrolling was required at 320×568, 390×844, 568×320, 640×360, 844×390 or
+932×430. Use the open player to check the remaining scroll distance.
+
+```js
+await p.evaluate(()=>{
+ const bar=document.querySelector('.cinema-player-toolbar')
+ return bar.scrollHeight-bar.clientHeight
+})
+```
+
+Auto can now switch before direct playback receives metadata if the file
+is at least 30 seconds long, its average bitrate is at least twice the
+reported downlink, the estimate is at most 2 Mbps and metadata is still
+missing after 900 ms. The optional poster request is skipped on a slow
+link or when the browser requests reduced data usage.
+
+Repeating the 40-second command above with the single-audio fixture at
+650 kbps gave first playback at 5.79 seconds, zero later waits and 34.25
+seconds of playback at the end. The previous adaptive build started at
+6.88 seconds. These are single synthetic runs. At 1.6 Mbps and 80 ms
+latency, metadata arrived at 677 ms and the usual startup check switched
+to 360p. On an unthrottled connection the original 720p file remained
+active after three seconds. Choosing Original during startup at 650 kbps
+prevented any HLS requests over the four-second observation window.

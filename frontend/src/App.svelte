@@ -28,7 +28,7 @@
  import {findSavedAudio,findSavedCaption,loadPlaybackPreferences,needsExplicitAudioSelection,savePlaybackPreferences} from './lib/playback-preferences.js'
  import type {PlaybackPreferences} from './lib/playback-preferences.js'
  import {directionalControl,focusableControls,isTVBrowser,playerKey} from './lib/player-navigation.js'
- import {attachHLS,supportsHLS,lowerQuality,playableAhead,slowStart} from './lib/hls-player.js'
+ import {attachHLS,supportsHLS,constrainedSource,directRecovery,initialQuality,playableAhead,slowStart} from './lib/hls-player.js'
  import {copyToClipboard} from './lib/clipboard.js'
  import {browserLabel,clientDetail,describeSession} from './lib/user-agent.js'
  import { Film, House, Download, Search, Pause, Play, Trash2, HardDrive, HardDriveDownload, Database, Settings, LogOut, Plus, X, CheckCircle2, Shield, Clapperboard, AlertCircle, Star, ChevronLeft, ChevronRight, Maximize2, MonitorPlay, MonitorSmartphone, Users, RefreshCw, ArrowUpCircle, Files, Copy, DownloadCloud, Subtitles, Volume2 } from '@lucide/svelte'
@@ -36,7 +36,6 @@
  type Movie = {hash:string,title:string,year:string,genre:string,poster:string,backdrop:string,rating:number,size:number,completed:number,progress:number,status:string,converted?:boolean,error?:string,files:{path:string,size:number,completed?:number}[]}
  type InspectedFile = {path:string,size:number,selected:boolean}
  type FileInspection = {available:boolean,fetching?:boolean,files:InspectedFile[],total:number,truncated?:boolean,rejected:boolean,reason:string,message?:string}
- type MKVStatus = {state:string,message?:string,videoURL?:string,subtitles?:{index:number,language:string,label:string,url:string}[]}
  type ResumeState = {hash:string,position:number,title?:string,updatedAt?:number}
  type SessionWatching = {hash:string,title:string,position:number}
  type SessionInfo = {id:string,current:boolean,ip:string,userAgent:string,createdAt:number,lastSeen:number,status:'watching'|'idle'|string,watching:SessionWatching|null}
@@ -70,14 +69,16 @@
  let playbackVolume = $state(1)
  let playbackMuted = $state(false)
  let playbackError = $state('')
- let compatibleStream = $state<{path:string,attempt:number,start:number,duration:number,play:boolean,audioIndex?:number,quality:number}|null>(null)
+ let compatibleStream = $state<{path:string,attempt:number,start:number,duration:number,play:boolean,audioIndex?:number,quality:number,adaptive:boolean}|null>(null)
  let qualityMode=$state('auto')
  let directAutoplay=$state(true)
  let lastWait=0
+ let directStarted=0
  let recoveringDirect=false
  let stallTimer:ReturnType<typeof setTimeout>|undefined
  const cancelStall=()=>{clearTimeout(stallTimer);stallTimer=undefined}
  const supportsCompatibleStream = typeof document!=='undefined'&&supportsHLS(document.createElement('video'))
+ const network=()=>(navigator as Navigator & {connection?:{downlink?:number,saveData?:boolean}}).connection
  let autoplayTimelineSeek=false
  let audioInspectionComplete=false
  let fallbackRequested=false
@@ -85,9 +86,6 @@
  type NativeAudioTracks = ArrayLike<{enabled:boolean}>&EventTarget
  let nativeAudioIndex = $state<number|null>(null)
  let canSelectNativeAudio = $state(false)
- let mkvStatus = $state<MKVStatus|null>(null)
- type MKVAttempt = {hash:string,path:string,pending:boolean,restarted:boolean}
- let mkvAttempt:MKVAttempt|null=null
  let playbackPreferences = $state<PlaybackPreferences>({})
  let connected = $state(false)
  let version = $state('v0.1.0-alpha')
@@ -134,6 +132,7 @@
    if(destination==='downloader')void scanLeftovers()
    if(destination==='settings')void loadSessions()
    page=destination
+   window.scrollTo(0,0)
    const path=destination==='home'?'/':destination==='settings'?'/settings':'/downloader'
    if(window.location.pathname!==path)window.history.pushState({},'',path)
  }
@@ -167,9 +166,26 @@
  }
  const poster=(path:string)=>path?'https://image.tmdb.org/t/p/w500'+path:''
  const backdrop=(path:string)=>path?'https://image.tmdb.org/t/p/w1280'+path:''
+ const videoPoster=(movie:Movie)=>{
+   const link=network()
+   if(link?.saveData||(link?.downlink&&link.downlink<=2))return undefined
+   return movie.backdrop?backdrop(movie.backdrop):poster(movie.poster)||undefined
+ }
  const completed = $derived(movies.filter(m=>m.status==='completed').length)
  const active = $derived(countDownloading(movies))
  const libraryView = $derived(selectLibraryPage(movies,search,libraryPage,10))
+ const changeLibraryPage=async(next:number)=>{
+   libraryPage=next
+   await tick()
+   if(page!=='home'||selected)return
+   window.scrollTo(0,0)
+   document.querySelector<HTMLElement>('.movie-library-card')?.focus({preventScroll:true})
+ }
+ const searchLibrary=(query:string)=>{
+   search=query
+   libraryPage=1
+   window.scrollTo(0,0)
+ }
  const queueItems = $derived(movies.filter(m=>queueFilter==='all'||(queueFilter==='active'&&m.status!=='completed'&&m.status!=='rejected')||(queueFilter==='completed'&&m.status==='completed')))
  const selectedPlayback = $derived(selected?findPlayback(selected.files):{video:null,subtitles:[]})
  const selectedIsMKV = $derived(Boolean(selectedPlayback.video?.path.toLowerCase().endsWith('.mkv')))
@@ -185,17 +201,13 @@
  const playbackVideoURL = $derived(selected&&selectedPlayback.video
    ?(activeCompatibleStream
      ?'/api/playback/'+encodeURIComponent(selected.hash)+'/hls.m3u8?path='+encodeURIComponent(selectedPlayback.video.path)+'&start='+activeCompatibleStream.start+'&attempt='+activeCompatibleStream.attempt
-       +'&quality='+activeCompatibleStream.quality
+       +(activeCompatibleStream.adaptive?'&quality=auto&initial=':'&quality=')+activeCompatibleStream.quality
        +(activeCompatibleStream.audioIndex===undefined?'':'&audio='+activeCompatibleStream.audioIndex)
-     :(selectedIsMKV&&mkvStatus?.videoURL)||mediaURL(selected.hash,selectedPlayback.video.path))
+     :mediaURL(selected.hash,selectedPlayback.video.path))
    :'')
- const showVideo = $derived(!selectedIsMKV||!mkvStatus||mkvStatus.state==='ready')
- const playbackTracks = $derived([
-   ...selectedPlayback.subtitles.map(s=>({path:s.path,label:s.label,language:s.language,src:selected?mediaURL(selected.hash,s.path):''})),
-   ...(selectedIsMKV&&mkvStatus?.state==='ready'
-      ?(mkvStatus.subtitles||[]).map(t=>({path:'embedded:'+t.index,label:t.label,language:t.language,src:t.url}))
-      :[])
- ])
+ const playbackTracks = $derived(selectedPlayback.subtitles.map(s=>({
+   path:s.path,label:s.label,language:s.language,src:selected?mediaURL(selected.hash,s.path):''
+ })))
  const selectedSubtitle = $derived(findSavedCaption(playbackTracks,playbackPreferences.caption))
  const statusLabel=(status:string)=>status==='metadata'?'Checking files':status==='completed'?'Completed':status==='downloading'?'Downloading':status==='paused'?'Paused':status==='rejected'?'Rejected':status
  const returnToPIN=()=>{
@@ -244,38 +256,6 @@
    syncSubtitleTracks()
  }
  $effect(()=>{if(playbackTracks.length)syncSubtitleTracks()})
- const isCurrentMKV=(attempt:MKVAttempt)=>mkvAttempt===attempt&&selected?.hash===attempt.hash&&selectedPlayback.video?.path===attempt.path
- const loadMKVStatus=async(attempt:MKVAttempt,prepare=false)=>{
-   if(attempt.pending||!isCurrentMKV(attempt))return
-   attempt.pending=true
-   const endpoint='playback/'+encodeURIComponent(attempt.hash)
-   const request=async(start:boolean)=>{
-     const signal=AbortSignal.timeout(15000)
-     const status:MKVStatus|null=start
-       ?await call(endpoint+'/prepare','POST',{path:attempt.path},signal)
-       :await call(endpoint+'/status?path='+encodeURIComponent(attempt.path),'GET',undefined,signal)
-     if(!status||!['idle','queued','processing','ready','error'].includes(status.state)||(status.state==='ready'&&!status.videoURL)){
-       throw new Error('Cloudflix returned an invalid playback status. Try again.')
-     }
-     return status
-   }
-   try{
-     let data=await request(prepare)
-     if(!isCurrentMKV(attempt))return
-     if(data.state==='idle'&&!attempt.restarted){
-       attempt.restarted=true
-       data=await request(true)
-     }
-     if(isCurrentMKV(attempt))mkvStatus=data.state==='idle'
-       ?{state:'error',message:'Playback preparation stopped. Try again to restart it.'}
-       :data
-   }catch(e){
-     if(isCurrentMKV(attempt)){
-       mkvStatus={state:'error',message:(e as Error).message}
-       void refresh(AbortSignal.timeout(15000))
-     }
-   }finally{attempt.pending=false}
- }
  // ---------------------------------------------------------------- resume state
  const postWatching=async(hash:string,position:number)=>{
   try{await call('session/watching','POST',{hash,position:Math.max(0,Number(position)||0)})}catch{}
@@ -324,34 +304,35 @@
   syncSubtitleTracks()
   playbackError=''
   void applyResumeSeek()
-  if(playerVideo?.autoplay&&!activeCompatibleStream)scheduleRecovery(playerVideo,true)
+  if(playerVideo?.autoplay&&!activeCompatibleStream)scheduleRecovery(playerVideo,'startup')
  }
  const handlePause=()=>{if(!closingTheater)saveProgressNow()}
- const scheduleRecovery=(video:HTMLVideoElement,startup=false)=>{
-  if(qualityMode!=='auto'||!supportsCompatibleStream||mkvStatus||activeCompatibleStream?.quality===360||video.seeking||video.ended)return
+ const scheduleRecovery=(video:HTMLVideoElement,phase:'stall'|'metadata'|'startup'='stall')=>{
+  if(qualityMode!=='auto'||!supportsCompatibleStream||activeCompatibleStream||video.seeking||video.ended)return
+  const startup=phase!=='stall'
   const now=performance.now()
-  const prior=lastWait
+  const {delay,quality}=directRecovery(startup,directStarted,lastWait,now)
   if(!startup)lastWait=now
   cancelStall()
   stallTimer=setTimeout(()=>{
    stallTimer=undefined
    if(video!==playerVideo||video.ended||video.seeking||qualityMode!=='auto'||document.hidden||playbackError)return
-   if(startup){
+   if(phase==='metadata'){
+    if(!video.autoplay||video.readyState!==HTMLMediaElement.HAVE_NOTHING||resumeSeekPending)return
+   }else if(startup){
     if(!video.autoplay||video.currentTime>0.1||video.readyState>=HTMLMediaElement.HAVE_ENOUGH_DATA)return
-    if(!slowStart(playableAhead(video.buffered,video.currentTime),(performance.now()-now)/1000,video.duration-video.currentTime))return
+    const elapsed=Math.min(1.6,(performance.now()-directStarted)/1000)
+    if(!slowStart(playableAhead(video.buffered,video.currentTime),elapsed,video.duration-video.currentTime))return
    }else if(video.paused||video.readyState>=HTMLMediaElement.HAVE_FUTURE_DATA)return
-   const current=activeCompatibleStream?.quality??0
-   const quality=startup?360:lowerQuality(current,prior,now)
-   if(quality===current)return
-   if(!activeCompatibleStream)recoveringDirect=true
+   recoveringDirect=true
    startCompatibleStream(video.currentTime,true,selectedAudioIndex,quality)
-  },startup?1600:1800)
+  },phase==='metadata'?Math.max(0,900-(now-directStarted)):delay)
  }
  const handlePlaybackLoading=(event:Event)=>{
   const video=playerVideo
   if(!video||event.currentTarget!==video)return
   if(event.type==='waiting'&&!video.paused&&!video.seeking)scheduleRecovery(video)
-  if(event.type==='seeking')cancelStall()
+  if(event.type==='seeking'){cancelStall();lastWait=0}
  }
  const handlePlaybackReady=(event:Event)=>{
   const video=playerVideo
@@ -371,14 +352,14 @@
    notify('Streaming is unavailable. Playing the original file.')
    return
   }
-  if(supportsCompatibleStream&&!activeCompatibleStream&&!mkvStatus&&selectedPlayback.video){
+  if(supportsCompatibleStream&&!activeCompatibleStream&&selectedPlayback.video){
    fallbackRequested=true
    if(audioInspectionComplete||!playbackPreferences.audio)startCompatibleStream()
    return
   }
   playbackError=activeCompatibleStream
     ?'The compatibility stream could not play. Try again or download the file.'
-    :selectedIsMKV&&!mkvStatus
+    :selectedIsMKV
       ?'This browser could not play the original MKV.'
       :'Your browser could not play this video.'
  }
@@ -442,7 +423,11 @@
   autoplayTimelineSeek=false
   fallbackRequested=false
   playbackError=''
-  compatibleStream={path,attempt:(prior?.attempt??0)+1,start,duration,play,audioIndex,quality}
+  const adaptive=qualityMode==='auto'
+  if(adaptive){
+   quality=initialQuality(quality,network()?.downlink,recoveringDirect)
+  }
+  compatibleStream={path,attempt:(prior?.attempt??0)+1,start,duration,play,audioIndex,quality,adaptive}
  }
  const changeQuality=(value:string,recover=false)=>{
   const video=playerVideo
@@ -454,11 +439,12 @@
   const position=resumeSeekPending?resumeTarget?.position??0:video.currentTime
   const play=recover||!video.paused||Boolean(playbackError)||(video.readyState===0&&video.autoplay)
   if(value==='auto'){
-   if(!video.paused&&video.readyState<HTMLMediaElement.HAVE_FUTURE_DATA)scheduleRecovery(video)
+   if(activeCompatibleStream)startCompatibleStream(position,play,selectedAudioIndex,activeCompatibleStream.quality)
+   else if(!video.paused&&video.readyState<HTMLMediaElement.HAVE_FUTURE_DATA)scheduleRecovery(video)
    return
   }
   if(value!=='original'){
-   if(!playbackError&&activeCompatibleStream?.quality===Number(value))return
+   if(!playbackError&&!activeCompatibleStream?.adaptive&&activeCompatibleStream?.quality===Number(value))return
    startCompatibleStream(position,play,selectedAudioIndex,Number(value))
   }else if(activeCompatibleStream){
    resumeTarget=position>0?{hash:selected.hash,position}:null
@@ -483,18 +469,22 @@
    const desiredAudio=savedAudio??preferredAudio
    const needsAudioSwitch=needsExplicitAudioSelection(audioOptions,savedAudio,getNativeAudioTracks(video)?.length)
    const needsTVStream=tvBrowser&&(selectedIsMKV||info.videoCompatible===false)
-   if((fallbackRequested||info.needsCompatibility||needsAudioSwitch||needsTVStream)&&supportsCompatibleStream&&!mkvStatus&&!activeCompatibleStream){
+   if((fallbackRequested||info.needsCompatibility||needsAudioSwitch||needsTVStream)&&supportsCompatibleStream&&!activeCompatibleStream){
     startCompatibleStream(undefined,!video||video.readyState<2||!video.paused,desiredAudio?.index)
+   }else if(video?.autoplay&&video.readyState===0&&!resumeSeekPending&&
+     constrainedSource(selectedPlayback.video?.size??0,info.duration,network()?.downlink)){
+    scheduleRecovery(video,'metadata')
    }
   }).catch(()=>{}).finally(()=>{
    clearTimeout(timeout)
    if(!active||audioInfoURL!==endpoint)return
    audioInspectionComplete=true
-   if(fallbackRequested&&!activeCompatibleStream&&!mkvStatus)startCompatibleStream()
+   if(fallbackRequested&&!activeCompatibleStream)startCompatibleStream()
   })
   return ()=>{active=false;clearTimeout(timeout);controller.abort()}
  })
  const mountVideo=(node:HTMLVideoElement,stream:{url:string,start:number}|null)=>{
+  if(!stream)directStarted=performance.now()
   node.addEventListener('pause',cancelStall)
   const detach=stream?attachHLS(node,{...stream,preferNative:tvBrowser,onFailure:()=>failPlayback(node)}):undefined
   return {destroy(){node.removeEventListener('pause',cancelStall);detach?.();node.removeAttribute('src');node.load()}}
@@ -540,21 +530,6 @@
    revokingSession=''
   }
  }
- const prepareMKV=(movie:Movie)=>{
-   const file=findPlayback(movie.files).video
-   if(!file||!file.path.toLowerCase().endsWith('.mkv'))return
-   const position=moviePosition(playerVideo)
-   if(position>0){
-     resumeTarget={hash:movie.hash,position}
-     resumeSeekPending=true
-   }
-   playbackError=''
-   compatibleStream=null
-   const attempt={hash:movie.hash,path:file.path,pending:false,restarted:false}
-   mkvAttempt=attempt
-   mkvStatus={state:'queued',message:'Preparing MKV playback…'}
-   void loadMKVStatus(attempt,true)
- }
  const openMovie=(movie:Movie,resume?:ResumeState|null)=>{
    if(!history.state?.cloudflixMovie)history.pushState({cloudflixMovie:movie.hash},'')
    else if(history.state.cloudflixMovie!==movie.hash)history.replaceState({cloudflixMovie:movie.hash},'')
@@ -573,8 +548,6 @@
    compatibleStream=null
    playerVideo=null
    playbackPreferences=loadPlaybackPreferences(movie.hash)
-   mkvAttempt=null
-   mkvStatus=null
    closingTheater=false
    resumeTarget=resume??null
    resumeSeekPending=Boolean(resume)
@@ -607,8 +580,6 @@
    selected=null
    captionMenuOpen=false
    audioMenuOpen=false
-   mkvAttempt=null
-   mkvStatus=null
    playbackPreferences={}
    playbackError=''
    fallbackRequested=false
@@ -732,9 +703,7 @@
    inspectedFiles=null
    await loadFileList(fileViewer.hash,true)
  }
- // Save the file that is actually on disk: the original MKV/MP4 keeps its
- // source quality and audio tracks, while the theater may be playing a
- // converted MP4. Falls back to the prepared file if the source is gone.
+ // Download the library file even when the player is streaming a lower quality.
  const downloadOriginal=()=>{
    if(!selected||!selectedPlayback.video)return
    const file=selectedPlayback.video.path.split('/').pop()||selected.title
@@ -961,19 +930,13 @@
        void loadFileList(fileViewer.hash,false,true)
      }
    },2000)
-   const mkvPlaybackPoll=setInterval(()=>{
-     if(auth==='ready'&&mkvAttempt&&selected?.status==='completed'&&selectedIsMKV &&
-        (mkvStatus?.state==='queued'||mkvStatus?.state==='processing')){
-       void loadMKVStatus(mkvAttempt)
-     }
-   },2500)
    const sessionsPoll=setInterval(()=>{
      if(page==='settings'&&auth==='ready')void loadSessions(true)
    },10000)
    const cleanupPoll=setInterval(()=>{
      if(page==='downloader'&&auth==='ready'&&!cleanupBusy&&!document.hidden)void scanLeftovers()
    },10000)
-   return ()=>{disconnect();stopWatchingTimer();clearInterval(updaterPoll);clearInterval(fileInspectionPoll);clearInterval(mkvPlaybackPoll);clearInterval(sessionsPoll);clearInterval(cleanupPoll);window.removeEventListener('popstate',handleBack);window.removeEventListener('keydown',handlePlayerKeys)}
+   return ()=>{disconnect();stopWatchingTimer();clearInterval(updaterPoll);clearInterval(fileInspectionPoll);clearInterval(sessionsPoll);clearInterval(cleanupPoll);window.removeEventListener('popstate',handleBack);window.removeEventListener('keydown',handlePlayerKeys)}
  })
  const authenticate=async()=>{
    error=''
@@ -1171,9 +1134,9 @@
     {#if page==='home'}
      <label class="nav-movie-search">
       <Search size={16} aria-hidden="true"/>
-      <input value={search} oninput={(event)=>{search=event.currentTarget.value;libraryPage=1}} placeholder="Search movies" aria-label="Search downloaded movies"/>
+      <input value={search} oninput={(event)=>searchLibrary(event.currentTarget.value)} enterkeyhint="search" placeholder="Search movies" aria-label="Search downloaded movies"/>
       {#if search.trim()}
-       <button type="button" aria-label="Clear search" onclick={()=>{search='';libraryPage=1}}><X size={15} aria-hidden="true"/></button>
+       <button type="button" aria-label="Clear search" onclick={()=>searchLibrary('')}><X size={15} aria-hidden="true"/></button>
       {/if}
      </label>
     {:else}
@@ -1216,32 +1179,34 @@
        {/each}
       </div>
       <div class="library-pagination-footer">
+       {#if libraryView.totalPages>1}
        <Pagination.Root
         class="library-bottom-pagination"
         aria-label="Movie pages"
         count={libraryView.total}
         perPage={10}
         page={libraryView.page}
-        onPageChange={(next)=>libraryPage=next}
+        onPageChange={changeLibraryPage}
        >
         <Pagination.Content>
          <Pagination.Item>
-          <Pagination.PrevButton class="library-page-arrow" aria-label="Previous page" onclick={()=>libraryPage=libraryView.page-1}>
+          <Pagination.PrevButton class="library-page-arrow" aria-label="Previous page">
            {#snippet children()}<ChevronLeft size={15}/>{/snippet}
           </Pagination.PrevButton>
          </Pagination.Item>
          {#each libraryView.pages as number (number)}
-          <Pagination.Item>
-           <button type="button" class:active={libraryView.page===number} aria-label={'Page '+number} aria-current={libraryView.page===number?'page':undefined} onclick={()=>libraryPage=number}>{number}</button>
+          <Pagination.Item class={libraryView.compactPages.includes(number)?'':'wide-only'}>
+           <button type="button" class:active={libraryView.page===number} aria-label={'Page '+number} aria-current={libraryView.page===number?'page':undefined} onclick={()=>changeLibraryPage(number)}>{number}</button>
           </Pagination.Item>
          {/each}
          <Pagination.Item>
-          <Pagination.NextButton class="library-page-arrow" aria-label="Next page" onclick={()=>libraryPage=libraryView.page+1}>
+          <Pagination.NextButton class="library-page-arrow" aria-label="Next page">
            {#snippet children()}<ChevronRight size={15}/>{/snippet}
           </Pagination.NextButton>
          </Pagination.Item>
         </Pagination.Content>
        </Pagination.Root>
+       {/if}
        <p class="library-results-count">Showing {libraryView.from}–{libraryView.to} of {libraryView.total}</p>
       </div>
      {:else}
@@ -1253,7 +1218,7 @@
        </Empty.Header>
        <Empty.Content>
         {#if search.trim()}
-         <Button variant="outline" size="sm" onclick={()=>{search='';libraryPage=1}}>Clear search</Button>
+         <Button variant="outline" size="sm" onclick={()=>searchLibrary('')}>Clear search</Button>
         {:else}
          <Button variant="outline" size="sm" onclick={()=>navigate('downloader')}>Open Downloader</Button>
         {/if}
@@ -1668,10 +1633,9 @@
      <Button variant="ghost" size="icon" class="cinema-player-close" onclick={closeMovie} aria-label="Close player" title="Close"><X size={18}/></Button>
     </header>
     {#if selected.status==='completed' && selectedPlayback.video}
-     {#if showVideo}
      <div class="cinema-video-frame">
       {#key playbackVideoURL}
-       <!-- svelte-ignore a11y_media_has_caption (Movie subtitles are attached when supplied by the download or conversion.) -->
+       <!-- svelte-ignore a11y_media_has_caption (Movie subtitles are attached when supplied by the download.) -->
        <video
         bind:this={playerVideo}
         bind:volume={playbackVolume}
@@ -1692,7 +1656,7 @@
         onplaying={handlePlaybackReady}
         onended={handlePlaybackReady}
         onpause={handlePause}
-        poster={selected.backdrop?backdrop(selected.backdrop):selected.poster?poster(selected.poster):undefined}
+        poster={videoPoster(selected)}
         onerror={handlePlaybackError}
         aria-label={'Playback of '+selected.title}
        >
@@ -1703,45 +1667,32 @@
        </video>
       {/key}
      </div>
-     {:else}
-     <div class="cinema-player-preparing" role="status">
-      {#if mkvStatus?.state==='error'}
-       <AlertCircle size={30}/>
-       <h3>Unable to convert MKV</h3>
-       <p>{mkvStatus.message||'Playback preparation failed.'}</p>
-       <Button variant="outline" size="sm" onclick={()=>selected&&prepareMKV(selected)}>Try again</Button>
-      {:else}
-       <Spinner class="size-7"/>
-       <h3>Converting MKV to MP4</h3>
-       <p>{mkvStatus?.message}</p>
-      {/if}
-     </div>
-     {/if}
      {#if playbackError}<p class="player-error" role="alert"><AlertCircle size={15}/>{playbackError}</p>{/if}
      <div class="cinema-player-toolbar">
       <div class="cinema-player-hint">
        {#if activeCompatibleStream}
-        <span>{activeCompatibleStream.quality}p stream</span>
+        <span>{activeCompatibleStream.adaptive?'Adaptive stream':activeCompatibleStream.quality+'p stream'}</span>
        {:else}
         <span>{formatBytes(selectedPlayback.video.size)}</span>
        {/if}
        {#if audioInfo?.present===false}<span>This file has no audio track.</span>{/if}
-       {#if showVideo&&playbackTracks.length}
+       {#if playbackTracks.length}
         <span class="player-toolbar-sep" aria-hidden="true">·</span>
         <span>{playbackTracks.length} {playbackTracks.length===1?'subtitle':'subtitles'} available</span>
        {/if}
       </div>
       <div class="cinema-player-actions">
-       {#if showVideo&&supportsCompatibleStream&&!mkvStatus}
+       {#if supportsCompatibleStream}
         <select class="cinema-quality" aria-label="Video quality" value={qualityMode} onchange={(event)=>changeQuality(event.currentTarget.value)}>
          <option value="auto">Auto quality</option>
          <option value="original">Original</option>
          <option value="720">720p</option>
          <option value="480">480p</option>
-         <option value="360">360p · Data saver</option>
+         <option value="360">360p</option>
+         <option value="240">240p · Data saver</option>
         </select>
        {/if}
-       {#if showVideo&&playbackTracks.length}
+       {#if playbackTracks.length}
         <Select.Root
          type="single"
          bind:open={captionMenuOpen}
@@ -1762,7 +1713,7 @@
          </Select.Content>
         </Select.Root>
        {/if}
-       {#if showVideo&&audioOptions.length>1&&(supportsCompatibleStream||canSelectNativeAudio)}
+       {#if audioOptions.length>1&&(supportsCompatibleStream||canSelectNativeAudio)}
         <Select.Root type="single" bind:open={audioMenuOpen} value={String(selectedAudioIndex??preferredAudio?.index)} onValueChange={selectAudioTrack}>
          <Select.Trigger class="cinema-audio-select" size="sm" aria-label="Audio track">
           <span class="cinema-caption-face">
@@ -1777,30 +1728,25 @@
          </Select.Content>
         </Select.Root>
        {/if}
-       {#if supportsCompatibleStream&&!mkvStatus&&(!activeCompatibleStream||playbackError)&&(audioInfo?.present!==false||playbackError)}
-        <Button variant="outline" size="sm" class="cinema-convert-button" onclick={()=>startCompatibleStream()}>{activeCompatibleStream?'Retry stream':playbackError?'Play compatible stream':'Fix audio'}</Button>
-       {/if}
-       {#if selectedIsMKV&&!mkvStatus}
-        <Button variant="outline" size="sm" class="cinema-convert-button" onclick={()=>selected&&prepareMKV(selected)}>Convert to MP4</Button>
+       {#if supportsCompatibleStream&&(!activeCompatibleStream||playbackError)&&(audioInfo?.present!==false||playbackError)}
+        <Button variant="outline" size="sm" class="cinema-stream-button" onclick={()=>startCompatibleStream()}>{activeCompatibleStream?'Retry stream':playbackError?'Play compatible stream':'Fix audio'}</Button>
        {/if}
        <Tooltip.Root>
         <Tooltip.Trigger>
          {#snippet child({ props })}
-          <Button {...props} variant="outline" size="sm" class="cinema-download-button" onclick={downloadOriginal} aria-label={'Download '+selectedPlayback.video.path.split('/').pop()}><DownloadCloud size={15}/> Download</Button>
+          <Button {...props} variant="outline" size="sm" class="cinema-download-button" onclick={downloadOriginal} aria-label={'Download '+selectedPlayback.video.path.split('/').pop()}><DownloadCloud size={15}/> <span>Download</span></Button>
          {/snippet}
         </Tooltip.Trigger>
         <Tooltip.Content>Save the original file to this device</Tooltip.Content>
        </Tooltip.Root>
-       {#if showVideo}
        <Tooltip.Root>
         <Tooltip.Trigger>
          {#snippet child({ props })}
-          <Button {...props} variant="outline" size="sm" class="cinema-fullscreen-button" onclick={enterFullscreen} aria-label="Enter fullscreen"><Maximize2 size={15}/> Fullscreen</Button>
+          <Button {...props} variant="outline" size="sm" class="cinema-fullscreen-button" onclick={enterFullscreen} aria-label="Enter fullscreen"><Maximize2 size={15}/> <span>Fullscreen</span></Button>
          {/snippet}
         </Tooltip.Trigger>
         <Tooltip.Content>Enter fullscreen</Tooltip.Content>
        </Tooltip.Root>
-       {/if}
       </div>
      </div>
     {:else}

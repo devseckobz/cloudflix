@@ -414,6 +414,7 @@ func (e *engine) cancelPlaybackLocked(item *entry,owned []string){
   if stream.hash==item.hash{delete(e.playback.hls,id)}
  }
  e.playback.segments=slices.DeleteFunc(e.playback.segments,func(s hlsSegment)bool{return s.playback.hash==item.hash})
+ e.playback.probes=slices.DeleteFunc(e.playback.probes,func(p playbackProbe)bool{return p.hash==item.hash})
  for _,path:=range owned{
   if !strings.EqualFold(filepath.Ext(path),".mkv"){continue}
   key:=mkvKey(item.hash,path)

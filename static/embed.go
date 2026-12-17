@@ -52,7 +52,7 @@ func serveSPA(sub fs.FS)http.Handler{
     if data,ok:=packed[name];ok{
      w.Header().Set("Vary","Accept-Encoding")
      w.Header().Set("Cache-Control","public, max-age=31536000, immutable")
-     if r.Header.Get("Range")=="" && acceptsGzip(r.Header.Get("Accept-Encoding")){
+     if r.Header.Get("Range")=="" && AcceptsGzip(r.Header.Get("Accept-Encoding")){
       w.Header().Set("Content-Encoding","gzip")
       w.Header().Set("Content-Type",mime.TypeByExtension(path.Ext(name)))
       w.Header().Set("Content-Length",strconv.Itoa(len(data)))
@@ -76,7 +76,8 @@ func serveSPA(sub fs.FS)http.Handler{
  })
 }
 
-func acceptsGzip(header string)bool{
+// AcceptsGzip checks for an explicit gzip preference with nonzero weight.
+func AcceptsGzip(header string)bool{
  for token:=range strings.SplitSeq(header,","){
   encoding,param,weighted:=strings.Cut(token,";")
   if !strings.EqualFold(strings.TrimSpace(encoding),"gzip"){continue}

@@ -1,5 +1,7 @@
 # Cloudflix Engine
 
+See [Docker streaming capacity](streaming-capacity.md) for simultaneous playback measurements and the reproducible load test.
+
 The browser handles video presentation, audio output and the playback clock. Cloudflix chooses the source, schedules server work and recovers when a stream cannot play. The default requires only the bundled tools.
 
 ## Playback decisions

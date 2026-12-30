@@ -69,6 +69,7 @@ type playbackInspection struct{
  cancel context.CancelFunc
  done chan struct{}
  viewers int
+ queued bool
  status int
  message string
 }
@@ -87,13 +88,16 @@ func (m *mkvManager) inspectionLocked(hash string,stat os.FileInfo)(job *playbac
    return p,false
   }
  }
+ queued:=false
  select{
  case m.audioProbes<-struct{}{}:
- default:return nil,false
+ default:
+  if len(m.inspections)==0 || len(m.inspections)>=32{return nil,false}
+  queued=true
  }
  ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second)
  job=&playbackInspection{playbackProbe:playbackProbe{hash:hash,source:stat},
-  ctx:ctx,cancel:cancel,done:make(chan struct{}),viewers:1}
+  ctx:ctx,cancel:cancel,done:make(chan struct{}),viewers:1,queued:queued}
  m.inspections=append(m.inspections,job)
  return job,true
 }
@@ -103,7 +107,7 @@ func (m *mkvManager) finishInspection(job *playbackInspection,parsed ffProbe,sta
  defer m.mu.Unlock()
  defer job.cancel()
  m.inspections=slices.DeleteFunc(m.inspections,func(p *playbackInspection)bool{return p==job})
- <-m.audioProbes
+ if !job.queued{<-m.audioProbes}
  if job.ctx.Err()!=nil{status,message=503,"Video inspection was interrupted."}
  job.parsed,job.status,job.message=parsed,status,message
  if status==0 && len(parsed.Streams)<=64{
@@ -120,6 +124,14 @@ func (m *mkvManager) finishInspection(job *playbackInspection,parsed ffProbe,sta
 
 func (m *mkvManager) runInspection(job *playbackInspection,dataDir string,source *os.File){
  defer source.Close()
+ // A synchronized start can briefly fill both probe slots. Queue by revision
+ // within the original deadline so a burst doesn't force a player downgrade.
+ if job.queued{
+  select{
+  case m.audioProbes<-struct{}{}:job.queued=false
+  case <-job.ctx.Done():m.finishInspection(job,ffProbe{},503,"Video inspection was interrupted.");return
+  }
+ }
  ffprobe,err:=mediatools.Resolve(dataDir,"ffprobe")
  if err!=nil{m.finishInspection(job,ffProbe{},503,"Built-in video inspection is unavailable.");return}
  parsed,err:=probeVideo(job.ctx,ffprobe,source)

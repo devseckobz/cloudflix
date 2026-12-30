@@ -70,6 +70,17 @@ wsl -d Debian -- bash -lc 'cd /mnt/d/cloudflix && CLOUDFLIX_DATA_DIR=./tmp/local
 
 Open `http://localhost:3000`; `npm.cmd run dev --prefix frontend` proxies `/api` to port 3000. Local data stays in ignored `tmp/`; in-app systemd updates need a VPS install.
 
+## Local releases
+
+The normal release path runs on Windows with PowerShell 7.4+, Docker Desktop in Linux container mode and GitHub CLI. Sign in once using `gh auth login --hostname github.com --web`. The GitHub account must be able to push to this repository and create releases.
+
+1. Start on an up-to-date `main`. Bump the patch version once in both the `TAG` assignment and example in `.github/workflows/release.yml`. Stage the intended files.
+2. Run `./scripts/release.ps1` to check access without publishing. For an optional local rehearsal use `./scripts/build-release.ps1`. It packages exactly the staged files. The first run compiles the media tools. Keep Docker's build cache and the `cloudflix-release-go-v1` volume for subsequent builds.
+3. To commit and publish, run `./scripts/release.ps1 -CommitMessage 'Describe this release'`. It runs the gates and verifies the extracted Linux binary before committing and pushing. A previously verified snapshot can be reused if the staged tree and all five file hashes still match.
+4. The publisher creates a draft at the pushed commit. It checks the uploaded SHA-256 digests before making the release public. If interrupted after committing, keep `tmp/releases/` and run `./scripts/release.ps1 -Resume` from that commit. It refuses unexpected files, changed checksums and existing tags.
+
+Pushes still run CI. The manual GitHub release workflow is a fallback for a pushed commit with no existing release or draft. Run it only from `main` with the matching version. Avoid concurrent publication.
+
 ## Service
 
 | Task | Command |

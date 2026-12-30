@@ -5,80 +5,40 @@ embedded Svelte 5 SPA (`frontend/` → `static/dist`). Linux-only at runtime;
 development happens on Windows. Use Docker Desktop with Linux containers for
 testing so test dependencies stay out of the host and WSL Debian.
 
-## "commit it" means: bump the version, commit, and push
+## "commit it" means build locally and publish a GitHub release
 
-When the user says "commit it" (or "commit and push"), do **exactly these
-three** steps and then stop:
+When the owner says "commit it" or "commit and push", the request includes
+publishing the verified release assets to devseckobz/cloudflix. For ordinary
+development or dry runs, leave GitHub unchanged.
 
-1. **Bump the release version** in `.github/workflows/release.yml`:
-   - `TAG="vX.Y.Z"` inside the "Choose release version" step.
-   - The `tag:` input `description:` example string in the same file.
-   - That literal is the project's only source of truth for the version. There
-     is no `VERSION` file and `frontend/package.json`'s version is **not** used
-     for releases — do not "helpfully" bump it instead.
-2. **Run the gates** (see below) and require them green.
-3. **Push** to `origin main`. Report the tag and commit hash, and stop.
+1. Check that local main matches origin/main and inspect existing tags. Bump
+   exactly one patch version in both the `TAG="vX.Y.Z"` assignment and the
+   dispatch input example in `.github/workflows/release.yml`. Always bump,
+   even for docs-only commits. Never reuse a tag or bump twice for one release.
+   The workflow literal is the sole release version. Leave package.json alone.
+2. Review the diff, ensure `static/dist/.gitkeep` exists and stage the intended
+   changes. Run `./scripts/release.ps1 -CommitMessage 'Release vX.Y.Z ...'`
+   from PowerShell 7.4+ on Windows. Use the existing GitHub CLI login for
+   github.com. The command checks access, builds the staged Git tree locally,
+   runs the full Docker gates and packages the release. It commits only after
+   those gates pass, pushes the exact tested commit, and publishes a draft
+   only after all five uploaded assets match their local SHA-256 digests.
+3. Report the tag, commit hash and release link after success. Stop there.
+   Never poll GitHub Actions. Standard CI remains independent. The GitHub
+   release workflow is a manual fallback only. Never dispatch it alongside
+   the local publisher.
 
-**Do not watch, poll or verify the GitHub run.** The build and publish jobs
-belong to GitHub, not to this session. Once the push succeeds, the job is
-GitHub's to run; polling it burns minutes and thousands of tokens per release
-while adding nothing the user cannot see in their browser. Local gates are our
-responsibility and must be green *before* the push; what happens on the runner
-afterwards is not.
+If a build fails before committing, fix it and reuse the staged version.
+If a push or upload fails after committing, preserve the verified files in
+`tmp/releases/` and use `./scripts/release.ps1 -Resume` on that same commit.
+Never overwrite existing assets or silently advance a second version. Report
+a partial publication precisely. Check GitHub Actions only when the owner
+reports a particular failed release and only that run.
 
-### The trap this rule exists to prevent
-
-`release.yml` triggers on every push to `main` and computes `TAG` from that
-hardcoded literal. If the literal still names a version that already has a
-GitHub release, the job sets `ALREADY_RELEASED=true` and **skips every build and
-publish step while reporting success**. The push lands, nothing ships, and the
-green checkmark is misleading.
-
-This has happened twice. A push to `main` is only a release if the literal was
-bumped in that same push — which is exactly why the bump is unconditional.
-
-### Always bump. There is no exception.
-
-**"Commit it" always bumps the version**, including docs-only, comment-only or
-one-line changes. The user stated this explicitly after a docs-only commit was
-pushed without a bump, and repeated it: *"always bump the version when we
-'commit it'"*.
-
-So: every "commit it" bumps `TAG` in `release.yml`, runs the gates, commits and
-pushes. Do not reason about whether a change is "worth" a release — that
-judgement is not ours to make.
-
-Bumping `TAG` is what makes the release real: if the literal matches an
-already-published version, every build and publish step skips while the run
-reports success. That is precisely why the bump is unconditional — it removes
-the "did we remember to bump?" question rather than leaving it to be judged.
-
-The only things to still avoid: **never bump by two versions in one commit**,
-and never reuse a tag that already exists.
-
-### Confirming the release landed (not the same as watching CI)
-
-Polling the run is still forbidden. But the silent-skip trap above means a green
-checkmark is **not** proof that anything shipped, so one cheap call after the
-push is worth it — it reads the release, never the run:
-
-```
-GET https://api.github.com/repos/devseckobz/cloudflix/releases/tags/<tag>
-```
-
-- **200** with the five assets = shipped.
-- **404** = not shipped *yet*, or a silent skip. Immediately after the push a
-  404 is normal: `media-tools` compiles FFmpeg and x264 from source, so the
-  release does not exist for several minutes. Do not loop, sleep or retry-poll
-  on it — a 404 seconds after the push proves nothing.
-- Only treat it as a real failure when the user reports the release broken, or
-  when checking at least ~20 minutes after the push, and then read that one run.
-
-### If a release is ever reported as broken
-
-The user watches GitHub themselves; the agent does not poll it. Only look at a
-run when the user says a specific release failed, and then read that one run —
-not the whole list.
+For a local rehearsal, `./scripts/build-release.ps1` builds the staged tree,
+runs the gates, verifies both archives and smoke-tests the extracted binary.
+It never commits, pushes or uploads. Run `./scripts/release.ps1` without
+arguments for a read-only GitHub CLI permission check.
 
 ## Pre-commit gates
 
@@ -221,8 +181,9 @@ conversation is resent every turn, so cost compounds with each reply.
 
 ## Release pipeline notes
 
-- `release.yml` builds static FFmpeg/x264 in the `media-tools` job and publishes
-  Linux amd64 only. Keep installer, updater and release targets in sync.
+- The Docker media stage caches static FFmpeg/x264 and the corresponding
+  sources. Local and manual releases use the same Linux amd64 package script.
+  Keep installer, updater and release targets in sync.
 - `scripts/build-media-tools.sh` downloads pinned upstream sources and verifies
   SHA-256. `ffmpeg.org` intermittently resets TLS (curl exit 35); the fetch
   already retries all error classes and falls back to `www.ffmpeg.org`. If a

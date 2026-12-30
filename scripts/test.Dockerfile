@@ -27,4 +27,6 @@ COPY --chown=tester:tester installer ./installer
 COPY --chown=tester:tester scripts ./scripts
 FROM source AS test
 COPY --from=media --chown=tester:tester /work/internal/mediatools/payload/ ./internal/mediatools/payload/
+COPY --from=media --chown=tester:tester /work/tmp/cloudflix-media-sources.tar.gz ./tmp/cloudflix-media-sources.tar.gz
+RUN mkdir -p /home/tester/.cache/go-build
 CMD ["bash","scripts/test-container.sh"]

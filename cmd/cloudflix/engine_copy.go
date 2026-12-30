@@ -47,22 +47,12 @@ func (a *application) copyPlaylist(w http.ResponseWriter,r *http.Request){
   start,err=strconv.ParseFloat(raw,64)
   if err!=nil || !(start>=0 && start<duration){fail(w,400,"Invalid playback position.");return}
  }
- cuts:=a.playback.cachedCuts(hash,path,stat)
- if cuts==nil{
-  ctx,cancel:=context.WithTimeout(r.Context(),2*time.Second)
-  defer cancel()
-  release,err:=a.playback.acquireCopy(ctx)
-  if err!=nil{fail(w,503,"Video indexing is busy.");return}
-  cuts=copyCuts(ctx,source,stat.Size(),path,duration)
-  release()
-  if len(cuts)<2 || ctx.Err()!=nil{fail(w,422,"This video needs adaptive playback.");return}
- }
+ playback:=&hlsPlayback{hash:hash,path:path,source:stat,duration:duration,audio:audio,height:video.Height,quality:-1}
+ id,status,err:=a.playback.prepareCopy(r.Context(),source,playback,r.Method==http.MethodHead)
+ if err==errPlaylistBusy{playlistBusy(w);return}
+ if err!=nil{fail(w,status,err.Error());return}
  if r.Method==http.MethodHead{sendPlaylist(w,r,nil);return}
- id,err:=randomToken()
- if err!=nil{fail(w,500,"Unable to open a playback playlist.");return}
- playback:=&hlsPlayback{hash:hash,path:path,source:stat,duration:duration,segments:len(cuts)-1,
-  audio:audio,height:video.Height,quality:-1,cuts:cuts}
- id=a.playback.registerHLS(id,playback)
+ cuts:=playback.cuts
  var playlist bytes.Buffer
  target:=1
  for i:=0;i<playback.segments;i++{target=max(target,int(math.Ceil(cuts[i+1]-cuts[i])))}
@@ -74,6 +64,29 @@ func (a *application) copyPlaylist(w http.ResponseWriter,r *http.Request){
  }
  playlist.WriteString("#EXT-X-ENDLIST\n")
  sendPlaylist(w,r,playlist.Bytes())
+}
+
+func (m *mkvManager) prepareCopy(parent context.Context,source *os.File,p *hlsPlayback,head bool)(string,int,error){
+ p.cuts=m.cachedCuts(p.hash,p.path,p.source)
+ if p.cuts==nil{
+  ctx,cancel:=context.WithTimeout(parent,2*time.Second)
+  defer cancel()
+  release,err:=m.acquireCopy(ctx)
+  if err!=nil{return "",503,errors.New("Video indexing is busy.")}
+  defer release()
+  // A viewer ahead of us may have indexed this revision while we queued.
+  // Publish our index before releasing capacity to the next viewer.
+  p.cuts=m.cachedCuts(p.hash,p.path,p.source)
+  if p.cuts==nil{p.cuts=copyCuts(ctx,source,p.source.Size(),p.path,p.duration)}
+  if len(p.cuts)<2 || ctx.Err()!=nil{return "",422,errors.New("This video needs adaptive playback.")}
+ }
+ if head{return "",200,nil}
+ id,err:=randomToken()
+ if err!=nil{return "",500,errors.New("Unable to open a playback playlist.")}
+ p.segments=len(p.cuts)-1
+ id=m.registerHLS(id,p)
+ if id==""{return "",503,errPlaylistBusy}
+ return id,200,nil
 }
 
 func (m *mkvManager) cachedCuts(hash,path string,stat os.FileInfo)[]float64{
@@ -107,6 +120,12 @@ func (a *application) copySegment(parent context.Context,source *os.File,p *hlsP
  cmd,err:=mkvCommand(ctx,ffmpeg,source,args...)
  if err!=nil{return nil,422,err}
  out:=copyTransport{start:int64(math.Round((start+1)*90000)),end:int64(math.Round((end+1)*90000))}
+ // Estimate from the file's average byte rate plus transport overhead.
+ // Bound speculative allocation even for long GOPs or oversized inputs.
+ if p.duration>0{
+  estimate:=float64(p.source.Size())*(end-start)/p.duration
+  out.data.Grow(int(min(2<<20,estimate*1.125)))
+ }
  cmd.Stdout=&out
  if err=cmd.Run();err!=nil || out.n!=0 || !out.started[0] || p.audio!=nil && !out.started[1]{
   return nil,422,errors.New("The original video cannot be streamed at this position.")
@@ -133,6 +152,11 @@ type copyTransport struct{
 func (t *copyTransport)Write(p []byte)(int,error){
  written:=len(p)
  for len(p)>0{
+  if t.n==0 && len(p)>=tsSize{
+   if err:=t.consume(p[:tsSize]);err!=nil{return 0,err}
+   p=p[tsSize:]
+   continue
+  }
   count:=copy(t.packet[t.n:],p)
   p=p[count:]
   t.n+=count

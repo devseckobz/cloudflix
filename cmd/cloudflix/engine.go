@@ -51,7 +51,7 @@ func (s *engineScheduler) plan(p hostProfile,height int)(transcodeDecision,bool)
  p.AvailableBytes-=min(s.memory,p.AvailableBytes)
  if height<0{
   room:=p.AvailableBytes>=memoryReserve(p.TotalBytes)+96*mib
-  return transcodeDecision{MemoryBytes:96*mib},room && s.copies<min(4,max(1,p.Cores/2))
+  return transcodeDecision{MemoryBytes:96*mib},room && s.copies<min(4,max(1,p.Cores-s.videos))
  }
  if s.videos>0 && (p.Cores<8 || s.videos>=2){return transcodeDecision{},false}
  if p.Cores>=8{p.Cores/=2}
@@ -65,6 +65,14 @@ func (m *mkvManager) acquireCopy(ctx context.Context)(func(),error){
 }
 
 func (m *mkvManager) acquireEngine(ctx context.Context,height int)(transcodeDecision,func(),error){
+ // Only the next request in each class competes for newly released capacity.
+ // A player filling its buffer must not jump ahead of another waiting viewer.
+ queue:=m.videoQueue
+ if height<0{queue=m.copyQueue}
+ select{
+ case queue<-struct{}{}:defer func(){<-queue}()
+ case <-ctx.Done():return transcodeDecision{},nil,ctx.Err()
+ }
  s:=&m.scheduler
  for ctx.Err()==nil{
   p:=hostMemoryProfileForEngine()

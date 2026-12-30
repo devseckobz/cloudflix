@@ -1,0 +1,24 @@
+mode,n,seconds,layout,startupMax,startupP95,affected,stalls,delayMax,retries,errors,reason,MB,run,build,peakMiB,oom,cpuSeconds
+720,2,24,independent,2.315,2.315,0,0,0,0,0,,23.7,15.62,baseline,189.3,0,28.39
+720,4,24,independent,7.73,7.73,3,4,5.284,2,1,overload,43.43,24.16,baseline,189.7,0,48.94
+audio,6,24,independent,1.736,1.736,2,0,0,4,2,503 copy.m3u8,36.62,14.41,baseline,153.7,0,14.64
+720,3,32,independent,9.561,9.561,0,0,0,1,0,,47.43,30.61,baseline,189.6,0,53.47
+audio,4,24,independent,2.913,2.913,0,0,0,2,0,,36.62,15.28,baseline,153.3,0,12.13
+720,32,24,shared,1.531,1.53,0,0,0,0,0,,379.05,14.61,baseline,192.7,0,15.32
+direct,128,24,independent,1.14,1.05,0,0,0,0,0,,1101.49,13.43,baseline,218.1,0,3.04
+720,3,32,independent,2.698,2.698,0,0,0,0,0,,46.73,24.43,optimized,188,0,47.53
+720,4,24,independent,4.007,4.007,4,14,1.519,0,0,,46.7,25.52,optimized,190.3,0,51.5
+audio,6,24,independent,2.424,2.424,0,0,0,0,0,,54.93,15.05,optimized,157.2,0,19.52
+audio,12,32,independent,4.103,4.103,0,0,0,0,0,,146.6,24.45,optimized,163,0,48.94
+720,32,24,shared,1.249,1.247,0,0,0,0,0,,374.15,14.37,optimized,191.9,0,13.89
+direct,128,24,independent,0.407,0.336,0,0,0,0,0,,1101.49,13.67,optimized,131.9,0,3.25
+audio,16,24,independent,4.792,4.792,15,48,0.848,0,0,,146.48,25.24,optimized,165.8,0,51.08
+remux,24,24,independent,3.698,3.59,0,0,0,0,0,,219.78,15.91,optimized,167.1,0,30.57
+480,4,28,independent,3.107,3.107,0,0,0,0,0,,20.7,24.62,optimized,177.9,0,49.76
+mixed,12,32,independent,3.316,3.316,3,6,1.107,0,0,,123.23,28.71,optimized,185.6,0,58.03
+720,3,64,independent,2.629,2.629,0,0,0,0,0,,93.42,56.12,optimized,192.4,0,98.09
+direct,256,40,independent,1.012,0.579,0,0,0,0,0,,3671.64,32.57,optimized,244.7,0,8.98
+720,128,32,shared,1.597,1.529,0,0,0,0,0,,1993.49,23.03,optimized,252.9,0,21.48
+mixed,8,60,independent,2.493,2.493,0,0,0,0,0,,153.97,51.74,optimized,188.2,0,76.52
+audio,12,60,independent,3.8,3.8,0,0,0,0,0,,274.49,52.16,optimized,167.6,0,87.88
+remux,32,32,independent,4.122,4.031,0,0,0,0,0,,391.03,24.39,optimized,172.5,0,45.2

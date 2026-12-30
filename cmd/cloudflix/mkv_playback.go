@@ -60,6 +60,7 @@ type mkvManager struct {
  jobs map[string]*mkvJob
  slot chan struct{}
  audioProbes chan struct{}
+ copyQueue,videoQueue chan struct{}
  probes []playbackProbe
  inspections []*playbackInspection
  hls map[string]*hlsPlayback
@@ -103,7 +104,8 @@ func (probe ffProbe) durationSeconds()float64{
 var validCaptionLang=regexp.MustCompile("^[a-z]{2,3}(-[a-z]{2})?$")
 
 func newMKVManager()*mkvManager{
- return &mkvManager{jobs:map[string]*mkvJob{},slot:make(chan struct{},1),audioProbes:make(chan struct{},2),hls:map[string]*hlsPlayback{}}
+ return &mkvManager{jobs:map[string]*mkvJob{},slot:make(chan struct{},1),audioProbes:make(chan struct{},2),
+  copyQueue:make(chan struct{},1),videoQueue:make(chan struct{},1),hls:map[string]*hlsPlayback{}}
 }
 // transcodeThreads gives libx264 a real share of the machine without letting a
 // conversion monopolize every core: the HTTP server, the torrent client and

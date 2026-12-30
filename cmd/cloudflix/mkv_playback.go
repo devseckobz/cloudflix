@@ -61,14 +61,19 @@ type mkvManager struct {
  slot chan struct{}
  audioProbes chan struct{}
  probes []playbackProbe
+ inspections []*playbackInspection
  hls map[string]*hlsPlayback
  segments []hlsSegment
+ scheduler engineScheduler
+ pending map[segmentKey]*segmentWork
 }
 type ffStream struct{
  Index int `json:"index"`
  CodecType string `json:"codec_type"`
  CodecName string `json:"codec_name"`
  Profile string `json:"profile"`
+ Level int `json:"level"`
+ FrameRate string `json:"avg_frame_rate"`
  Channels int `json:"channels"`
  ChannelLayout string `json:"channel_layout"`
  Duration string `json:"duration"`
@@ -553,7 +558,7 @@ func commandFromMKV(ctx context.Context,exe string,source *os.File,args ...strin
 func probeVideo(ctx context.Context,ffprobe string,source *os.File)(ffProbe,error){
  var parsed ffProbe
  raw,err:=commandFromMKV(ctx,ffprobe,source,
-  "-v","error","-show_entries","stream=index,codec_type,codec_name,profile,channels,channel_layout,pix_fmt,width,height,duration:stream_disposition=default:stream_tags=language,title,handler_name,DURATION:format=duration",
+  "-v","error","-show_entries","stream=index,codec_type,codec_name,profile,level,avg_frame_rate,channels,channel_layout,pix_fmt,width,height,duration:stream_disposition=default:stream_tags=language,title,handler_name,DURATION:format=duration",
   "-of","json","-i","/proc/self/fd/3")
  if err!=nil{return parsed,errors.New("Unable to read the video container. Check the file's format.")}
  if json.Unmarshal(raw,&parsed)!=nil{return parsed,errors.New("The video stream information is invalid.")}

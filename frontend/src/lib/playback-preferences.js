@@ -32,12 +32,23 @@ export function findSavedAudio(tracks,saved){
  return matches.find(track=>track.index===saved.index)??(matches.length===1?matches[0]:undefined)
 }
 
-/** @param {{index:number,default:boolean}[]} tracks @param {AudioPreference|undefined} saved @param {number} [nativeCount] */
-export function needsExplicitAudioSelection(tracks,saved,nativeCount){
+/** @param {{index:number,default:boolean,needsCompatibility?:boolean}[]} tracks @param {AudioPreference|undefined} saved @param {number} [nativeCount] @param {boolean} [defaultNeedsCompatibility] */
+export function needsExplicitAudioSelection(tracks,saved,nativeCount,defaultNeedsCompatibility=false){
+ const primary=tracks.find(track=>track.default)??tracks[0]
+ const desired=tracks.find(track=>track.index===saved?.index)??primary
+ if(desired?.needsCompatibility??defaultNeedsCompatibility)return true
  if(tracks.length<2||nativeCount===tracks.length)return false
  // Without a selectable native track list, pin the saved track even when it
  // is first. The browser may prefer a different track marked as default.
- return !!saved||(tracks.find(track=>track.default)??tracks[0]).index!==tracks[0].index
+ return !!saved||primary.index!==tracks[0].index
+}
+
+/** @param {{audioTracks?:ArrayLike<unknown>,mozHasAudio?:boolean,webkitAudioDecodedByteCount?:number}} video */
+export function missingNativeAudio(video){
+ // Never use volume or waveform levels. A quiet scene still decodes audio.
+ if(video.audioTracks)return video.audioTracks.length===0
+ if(typeof video.mozHasAudio==='boolean')return !video.mozHasAudio
+ return video.webkitAudioDecodedByteCount===0
 }
 
 /** @param {CaptionPreference[]} tracks @param {CaptionPreference|null} [saved] */

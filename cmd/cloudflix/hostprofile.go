@@ -16,8 +16,8 @@ import (
  "time"
 )
 
-// hostProfile is what the transcoder is allowed to use. Zero fields mean
-// "unknown", and the policy falls back to the conservative choice.
+// hostProfile is what the transcoder is allowed to use. A zero memory
+// budget leaves no room for an encoder.
 type hostProfile struct {
  Cores int
  // TotalBytes is the memory ceiling this process may not exceed: the cgroup
@@ -54,37 +54,43 @@ func hostMemoryProfile()hostProfile{
 
 // readHostMemory returns (ceiling, available) for this process.
 func readHostMemory()(total,available uint64){
- total=readMeminfoKey("MemTotal")
- available=readMeminfoKey("MemAvailable")
+ total,_=readMeminfoKey("MemTotal")
+ available,known:=readMeminfoKey("MemAvailable")
+ return boundedMemory(total,available,known,cgroupLimit(),cgroupUsage())
+}
+
+func boundedMemory(total,available uint64,known bool,limit,used uint64)(uint64,uint64){
  // cgroup v2 then v1: the limit, not the host's RAM, is what OOM-kills us.
- if limit:=cgroupLimit(); limit>0 && limit<unlimitedMemory{
+ if limit>0 && limit<unlimitedMemory{
   if total==0 || limit<total{total=limit}
  }
+ // Only a missing reading permits a fallback. Measured zero means exhausted.
+ if !known{available=total}
  // Usage of the cgroup counts this process too, so headroom is limit-used.
- if used:=cgroupUsage(); used>0 && total>0{
+ if used>0 && total>0{
   headroom:=uint64(0)
   if used<total{headroom=total-used}
-  if available==0 || headroom<available{available=headroom}
+  if headroom<available{available=headroom}
  }
  if available>total{available=total}
  return total,available
 }
 
-func readMeminfoKey(key string)uint64{
+func readMeminfoKey(key string)(uint64,bool){
  file,err:=os.Open("/proc/meminfo")
- if err!=nil{return 0}
+ if err!=nil{return 0,false}
  defer file.Close()
  scanner:=bufio.NewScanner(file)
  for scanner.Scan(){
   line:=scanner.Text()
   if !strings.HasPrefix(line,key+":"){continue}
   fields:=strings.Fields(strings.TrimPrefix(line,key+":"))
-  if len(fields)==0{return 0}
+  if len(fields)==0{return 0,false}
   value,err:=strconv.ParseUint(fields[0],10,64)
-  if err!=nil{return 0}
-  return value<<10 // /proc/meminfo is in kB
+  if err!=nil{return 0,false}
+  return value<<10,true // /proc/meminfo is in kB
  }
- return 0
+ return 0,false
 }
 
 func readUintFile(path string)(uint64,bool){

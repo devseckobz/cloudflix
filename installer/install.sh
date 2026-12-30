@@ -62,8 +62,7 @@ command -v systemctl >/dev/null || die "systemd is required"
 [[ "$(uname -s)" == "Linux" ]] || die "Linux required"
 case "$(uname -m)" in
  x86_64|amd64) ARCH="amd64";;
- aarch64|arm64) ARCH="arm64";;
- *) die "Supported architectures: amd64, arm64";;
+ *) die "Cloudflix releases require a Linux amd64 (x86_64) server.";;
 esac
 command -v sha256sum >/dev/null || die "sha256sum is required"
 command -v tar >/dev/null || die "tar is required"

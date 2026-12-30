@@ -7,11 +7,11 @@ const component=readFileSync(new URL('../src/App.svelte',import.meta.url),'utf8'
 // The trash button deletes the torrent *and its downloaded files*, so its label
 // must not promise the milder "remove from queue". A tooltip that understates a
 // destructive, irreversible action is a defect even when the action works.
-test('the delete button is labelled as a delete, not a queue removal',()=>{
- assert.doesNotMatch(component,/Remove from queue/)
+test('the delete button explicitly distinguishes unresolved ownership',()=>{
+ assert.match(component,/m.ownershipPending\?'Remove from queue and keep files':'Delete torrent and files'/)
  assert.match(component,/Delete torrent and files/)
- assert.match(component,/title=\{'Delete '\+m\.title\+' and its files'\}/)
- assert.match(component,/aria-label=\{'Delete '\+m\.title\}/)
+ assert.match(component,/title=\{m.ownershipPending\?'Remove from queue and keep files':'Delete '\+m\.title\+' and its files'\}/)
+ assert.match(component,/aria-label=\{\(m.ownershipPending\?'Remove from queue ':'Delete '\)\+m\.title\}/)
 })
 
 // The confirmation and the label must describe the same outcome: both delete the

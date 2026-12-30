@@ -93,7 +93,7 @@ if ($LASTEXITCODE -eq 0) { docker run --rm cloudflix-test }
 ```
 
 `scripts/test-container.sh` runs the frontend check (0 errors and 0 warnings),
-tests (never shrink the suite, currently 123) and build, Go build, vet, uncached tests and
+tests (never shrink the suite, currently 145) and build, Go build, vet, uncached tests and
 race tests, Bash syntax checks and the non-root updater rollback fixture.
 The image builds the pinned release media tools so payload tests can run.
 Use `docker run --rm cloudflix-test go test ./cmd/cloudflix -run TestName -count 1`
@@ -221,8 +221,8 @@ conversation is resent every turn, so cost compounds with each reply.
 
 ## Release pipeline notes
 
-- `release.yml` builds static FFmpeg/x264 per architecture in the `media-tools`
-  matrix job, then publishes. Both architectures must succeed or nothing ships.
+- `release.yml` builds static FFmpeg/x264 in the `media-tools` job and publishes
+  Linux amd64 only. Keep installer, updater and release targets in sync.
 - `scripts/build-media-tools.sh` downloads pinned upstream sources and verifies
   SHA-256. `ffmpeg.org` intermittently resets TLS (curl exit 35); the fetch
   already retries all error classes and falls back to `www.ffmpeg.org`. If a

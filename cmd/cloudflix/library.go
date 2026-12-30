@@ -346,9 +346,7 @@ func (e *engine) removeLibraryOriginalsLocked(item *entry){
   if err!=nil || !info.Mode().IsRegular() || info.Size()!=file.Size{return}
  }
  // An unresolved magnet may share an on-disk path with this movie.
- for _,other:=range e.entries{
-  if other.torrent!=nil && other.torrent.Info()==nil && other.rejectionReason==""{return}
- }
+ if e.unknownOwnerLocked(){return}
  // Force the committed library row out of WAL before unlinking its source.
  var busy,frames,checkpointed int
  if err:=e.db.QueryRow("PRAGMA wal_checkpoint(FULL)").Scan(&busy,&frames,&checkpointed);err!=nil || busy!=0 || checkpointed<frames{return}
@@ -415,6 +413,10 @@ func (e *engine) cancelPlaybackLocked(item *entry,owned []string){
  }
  e.playback.segments=slices.DeleteFunc(e.playback.segments,func(s hlsSegment)bool{return s.playback.hash==item.hash})
  e.playback.probes=slices.DeleteFunc(e.playback.probes,func(p playbackProbe)bool{return p.hash==item.hash})
+ e.playback.cancelInspectionsLocked(item.hash)
+ for key,job:=range e.playback.pending{
+  if key.playback.hash==item.hash{job.cancel()}
+ }
  for _,path:=range owned{
   if !strings.EqualFold(filepath.Ext(path),".mkv"){continue}
   key:=mkvKey(item.hash,path)

@@ -41,6 +41,27 @@ test('unsupported file types cannot be used as movie video',()=>{
  assert.equal(playback.subtitles.length,0)
 })
 
+test('a sample never takes priority over the full movie solely because it is an MP4',()=>{
+ for(const preview of ['sample.mp4','Samples/clip.mp4','Movie.Sample.720p.mp4','TRAILER.mp4']){
+  const files=[{path:preview,size:100},{path:'Feature.mkv',size:2000}]
+  assert.equal(findPlayback(files).video?.path,'Feature.mkv')
+  assert.equal(findPlayback(files.slice(0,1)).video?.path,preview)
+ }
+})
+
+test('explicit video choice uses its own captions and falls back if that file disappears',()=>{
+ const files=[
+  {path:'First.mp4',size:200},{path:'Second.mkv',size:500},
+  {path:'First.srt',size:4},{path:'Second.srt',size:5},{path:'Broken.mp4',size:0},
+ ]
+ const result=findPlayback(files,'Second.mkv')
+ assert.deepEqual(result.videos.map(video=>video.path),['First.mp4','Second.mkv'])
+ assert.equal(result.video?.path,'Second.mkv')
+ assert.equal(result.subtitles[0].path,'Second.srt')
+ assert.equal(findPlayback(files,'Missing.mp4').video?.path,'First.mp4')
+ assert.equal(findPlayback(files,'First.srt').video?.path,'First.mp4')
+})
+
 test('URLs encode hash and untrusted file names as query data',()=>{
  const url=mediaURL('a'.repeat(40),'Film (2026)/Film & Escape.mp4')
  assert.ok(url.startsWith('/api/media/'+ 'a'.repeat(40)+'?path='))

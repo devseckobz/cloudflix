@@ -1,6 +1,25 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {findSavedAudio,findSavedCaption,loadPlaybackPreferences,needsExplicitAudioSelection,savePlaybackPreferences} from '../src/lib/playback-preferences.js'
+import {findSavedAudio,findSavedCaption,loadPlaybackPreferences,missingNativeAudio,needsExplicitAudioSelection,savePlaybackPreferences} from '../src/lib/playback-preferences.js'
+
+test('compatibility follows the desired track even when native track selection is available',()=>{
+ const aac={index:1,default:true,needsCompatibility:false}
+ const dts={index:3,default:false,needsCompatibility:true}
+ assert.equal(needsExplicitAudioSelection([aac,dts],dts,2),true)
+ assert.equal(needsExplicitAudioSelection([aac,dts],undefined,2),false)
+ assert.equal(needsExplicitAudioSelection([{...dts,default:true},{...aac,default:false}],aac,2,true),false)
+ assert.equal(needsExplicitAudioSelection([{index:1,default:true}],undefined,1,true),true)
+ assert.equal(needsExplicitAudioSelection([],undefined,0,false),false)
+})
+
+test('direct playback needs positive evidence of missing audio before switching',()=>{
+ assert.equal(missingNativeAudio({}),false)
+ assert.equal(missingNativeAudio({audioTracks:[]}),true)
+ assert.equal(missingNativeAudio({audioTracks:[{}]}),false)
+ assert.equal(missingNativeAudio({mozHasAudio:false}),true)
+ assert.equal(missingNativeAudio({webkitAudioDecodedByteCount:0}),true)
+ assert.equal(missingNativeAudio({webkitAudioDecodedByteCount:512}),false)
+})
 
 test('audio and explicit captions-off preferences survive reload per movie',()=>{
  const values=new Map()

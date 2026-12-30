@@ -34,6 +34,7 @@ type entry struct {
  title string
  year string
  genre string
+ hasOverview bool
  poster string
  backdrop string
  rating float64
@@ -42,7 +43,9 @@ type entry struct {
  retryAt time.Time
  validated bool
  rejectionReason string
- // Proof-of-completion cache. selectedFilesVerified walks every piece of every
+ owner *storedOwnership // protects existing files until live metadata takes over
+ fresh bool // a new magnet has never been allowed to request payload
+ // Proof-of-completion cache. Verification walks every piece of every
  // selected file, which is far too expensive to repeat on the 2s SSE tick for
  // a large library. A positive result is remembered while the torrent still
  // reports every selected byte as downloaded; a negative one is retried no
@@ -54,8 +57,7 @@ type entry struct {
  // requested file (~0.5 MB of allocations for a 20k-piece movie). A verified
  // file stays verified.
  verifiedFiles map[string]bool
- // Files whose background transcode has already been requested, so a download
- // that finished is prepared once rather than on every tick.
+ // Used only by the legacy prewarm test fixture.
  prewarmed map[string]bool
  fileManifest *torrentFileManifest // transient torrent metadata; never stored in SQLite
  library *libraryMovie
@@ -76,8 +78,7 @@ type engine struct{
  entries map[string]*entry
  activeFileInspections int
  diskSpace func(string)(uint64,uint64,error)
- // Set by main to the transcoder entry point; nil in tests that run no media
- // tools, which leaves prewarming inert rather than panicking.
+ // Legacy fixture hook. Production playback is on demand.
  prewarm func(hash,path string)
 }
 // Older Cloudflix SQLite catalogs did not store TMDB ratings.
@@ -135,15 +136,6 @@ func isMovieVideo(name string)bool{
  return ext==".mp4" || ext==".mkv"
 }
 
-func selectedMediaFiles(paths []string)(selected []string,hasVideo bool){
- for _,path:=range paths{
-  if !allowedMediaPath(path){continue}
-  selected=append(selected,path)
-  if isMovieVideo(path){hasVideo=true}
- }
- return
-}
-
 // Confirm every selected file piece is fully hash-verified before playback.
 // BytesCompleted also includes dirty/unverified chunks, so it alone is not
 // sufficient proof of a finished video or subtitle.
@@ -155,17 +147,6 @@ func verifiedFile(file *torrent.File)bool{
   if !piece.Ok || !piece.Complete{return false}
  }
  return true
-}
-
-func selectedFilesVerified(tt *torrent.Torrent)bool{
- if tt==nil || tt.Info()==nil{return false}
- foundVideo:=false
- for _,file:=range tt.Files(){
-  if !allowedMediaPath(filepath.ToSlash(file.Path())) || file.Length()<=0{continue}
-  if !verifiedFile(file){return false}
-  if isMovieVideo(file.Path()){foundVideo=true}
- }
- return foundVideo
 }
 
 // How long a failed completion proof is trusted before the O(pieces) walk is
@@ -363,8 +344,12 @@ func addMagnetMetadataOnly(client *torrent.Client,magnet string)(*torrent.Torren
 func newEngine(downloads string,db *sql.DB,key string)(*engine,error){
  if err:=ensureMovieRatingSchema(db);err!=nil{return nil,err}
  if err:=ensureMediaSchema(db);err!=nil{return nil,err}
+ if err:=ensureOwnershipSchema(db);err!=nil{return nil,err}
+ // Earlier releases treated a slow peer as a permanent validation failure.
+ if _,err:=db.Exec("UPDATE torrents SET rejection_reason='' WHERE rejection_reason=?",legacyMetadataTimeout);err!=nil{return nil,err}
  if err:=ensureLibrarySchema(db);err!=nil{return nil,err}
  if err:=ensureMovieGenreSchema(db);err!=nil{return nil,err}
+ if err:=ensureOverviewSchema(db);err!=nil{return nil,err}
  if err:=purgeLegacyFileManifests(db);err!=nil{return nil,err}
  config:=torrent.NewDefaultClientConfig()
  config.DataDir=downloads
@@ -384,28 +369,32 @@ func newEngine(downloads string,db *sql.DB,key string)(*engine,error){
  if err!=nil{return nil,err}
  e:=&engine{client:client,db:db,downloads:downloads,cacheDir:filepath.Join(filepath.Dir(downloads),"playback-cache"),libraryDir:filepath.Join(filepath.Dir(downloads),"library"),tmdbKey:key,entries:make(map[string]*entry)}
  if key!=""{_,_=db.Exec("UPDATE torrents SET looked_up=0 WHERE (poster='' OR rating=0) AND looked_up=1")}
- rows,err:=db.Query("SELECT rowid,hash,magnet,paused,title,year,genre,poster,backdrop,rating,looked_up,rejection_reason,library FROM torrents ORDER BY rowid ASC")
+ rows,err:=db.Query("SELECT rowid,hash,magnet,paused,title,year,genre,poster,backdrop,rating,looked_up,rejection_reason,library,ownership,overview<>'' FROM torrents ORDER BY rowid ASC")
  if err!=nil{client.Close();return nil,err}
  defer rows.Close()
  for rows.Next(){
   var item entry
   var paused,lookedUp int
-  var library string
-  if err:=rows.Scan(&item.queuePosition,&item.hash,&item.magnet,&paused,&item.title,&item.year,&item.genre,&item.poster,&item.backdrop,&item.rating,&lookedUp,&item.rejectionReason,&library);err!=nil{client.Close();return nil,err}
+  var library,ownership string
+  if err:=rows.Scan(&item.queuePosition,&item.hash,&item.magnet,&paused,&item.title,&item.year,&item.genre,&item.poster,&item.backdrop,&item.rating,&lookedUp,&item.rejectionReason,&library,&ownership,&item.hasOverview);err!=nil{client.Close();return nil,err}
   item.paused=paused!=0;item.lookedUp=lookedUp!=0
   if library!=""{
    if err:=json.Unmarshal([]byte(library),&item.library);err!=nil || item.library==nil{client.Close();return nil,fmt.Errorf("invalid library record for %s",item.hash)}
    e.entries[item.hash]=&item
    continue
   }
+  item.restoreOwnership(ownership)
   if item.rejectionReason!="" {
    e.entries[item.hash]=&item
    continue
   }
   tt,err:=addMagnetMetadataOnly(client,item.magnet)
-  if err!=nil{continue}
-  item.hash=tt.InfoHash().HexString()
-  item.torrent=tt
+  if err!=nil{
+   // Keep a broken magnet visible and protect its files until explicitly removed.
+   item.rejectionReason="Could not reopen this magnet. Remove it from the queue to keep its files."
+  }else{
+   item.torrent=tt
+  }
   e.entries[item.hash]=&item
  }
  if err:=rows.Err();err!=nil{client.Close();return nil,err}
@@ -422,9 +411,6 @@ func (e *engine) startWhenReady(item *entry){
   select{
   case <-tt.GotInfo():
   case <-tt.Closed():
-   return
-  case <-time.After(10*time.Minute):
-   e.rejectTorrent(item,"Could not fetch torrent metadata. No movie was downloaded.")
    return
   }
   e.mu.Lock()
@@ -455,13 +441,22 @@ func (e *engine) startWhenReady(item *entry){
   // is clicked. Rejected torrents never request payload pieces.
   item.fileManifest=&manifest
   if !hasVideo{
+   item.owner=nil
    e.rejectTorrentLocked(item,"Rejected: torrent contains no .mp4 or .mkv movie. Only .mp4, .mkv and .srt files are permitted.")
+   return
+  }
+  // Record all ownership before a single payload piece can be requested.
+  // An old download may still own files even when today's capacity check fails.
+  if err:=e.recordOwnershipLocked(item);err!=nil{
+   e.rejectTorrentLocked(item,"Could not save file ownership. No additional movie content was requested.")
    return
   }
   if err:=e.checkTorrentStorageLocked(item);err!=nil{
    e.rejectTorrentLocked(item,err.Error())
    return
   }
+  item.owner=nil
+  item.fresh=false
   // Never call DownloadAll. Pieces can straddle a selected and skipped file,
   // so a small number of adjacent boundary bytes may still be transferred.
   for _,file:=range tt.Files(){file.SetPriority(torrent.PiecePriorityNone)}
@@ -473,11 +468,6 @@ func (e *engine) startWhenReady(item *entry){
  }()
 }
 
-func (e *engine) rejectTorrent(item *entry,reason string){
- e.mu.Lock()
- defer e.mu.Unlock()
- e.rejectTorrentLocked(item,reason)
-}
 func (e *engine) rejectTorrentLocked(item *entry,reason string){
  if e.entries[item.hash]!=item || item.rejectionReason!=""{return}
  if e.db!=nil{
@@ -527,14 +517,14 @@ func (e *engine) add(magnet string)(string,error){
   if added{tt.Drop()}
   return hash,nil
  }
- result,err:=e.db.Exec("INSERT INTO torrents(hash,magnet) VALUES(?,?)",hash,magnet)
+ result,err:=e.db.Exec("INSERT INTO torrents(hash,magnet,ownership) VALUES(?,?,'-')",hash,magnet)
  if err!=nil{tt.Drop();return "",err}
  queuePosition,err:=result.LastInsertId()
  if err!=nil{
   // SQLite reports a rowid for every newly inserted torrent.
   _=e.db.QueryRow("SELECT rowid FROM torrents WHERE hash=?",hash).Scan(&queuePosition)
  }
- item:=&entry{hash:hash,magnet:magnet,torrent:tt,queuePosition:queuePosition}
+ item:=&entry{hash:hash,magnet:magnet,torrent:tt,queuePosition:queuePosition,fresh:true}
  e.entries[hash]=item
  e.startWhenReady(item)
  return hash,nil
@@ -586,35 +576,21 @@ func safeTorrentPath(path string)bool{
  return filepath.IsLocal(local) && filepath.ToSlash(local)==path
 }
 
-// foreignTorrentFilesLocked collects every media path another queued torrent
-// claims. Two torrents can ship the same filename, and the shared downloads
-// directory means deleting one must never destroy the other's movie.
-func (e *engine) foreignTorrentFilesLocked(skip string)map[string]bool{
- foreign:=make(map[string]bool)
- for hash,other:=range e.entries{
-  if hash==skip || other==nil{continue}
-  for _,path:=range e.torrentAllFilesLocked(other){
-   foreign[path]=true
-   foreign[path+partSuffix]=true
-  }
- }
- return foreign
-}
-
 // deleteTorrentFilesLocked removes this torrent's payload files from disk. It
 // only ever unlinks paths the torrent itself declares, inside an os.Root, and
 // skips anything a different queued torrent still owns. owned is passed in
 // because the caller has already dropped the torrent handle by this point.
 func (e *engine) deleteTorrentFilesLocked(item *entry,owned []string)error{
  if len(owned)==0{return nil}
- foreign:=e.foreignTorrentFilesLocked(item.hash)
+ foreign,err:=e.claimsLocked(item)
+ if err!=nil{return err}
  root,err:=os.OpenRoot(e.downloads)
  if err!=nil{return err}
  defer root.Close()
  directories:=make(map[string]bool)
  var firstErr error
  remove:=func(path string){
-  if foreign[path] || !safeTorrentPath(path){return}
+  if foreign.contains(path) || !safeTorrentPath(path){return}
   local:=filepath.FromSlash(path)
   if err:=root.Remove(local);err!=nil{
    // A torrent that was queued but never finished has no files on disk.
@@ -678,6 +654,7 @@ func (e *engine) action(hash,action string,deleteFiles bool)error{
   item.paused=false
   if item.validated{item.torrent.AllowDataDownload()}
  case "remove":
+  if deleteFiles && item.deletionPending(e.unknownOwnerLocked()){return errOwnershipPending}
   if _,err:=e.db.Exec("DELETE FROM torrents WHERE hash=?",hash);err!=nil{return err}
   // Collect the payload paths BEFORE dropping the torrent. Drop clears the
   // torrent's handle, and torrentFilesLocked then falls back to fileManifest,
@@ -704,7 +681,7 @@ func (e *engine) action(hash,action string,deleteFiles bool)error{
   // nothing to delete. Paths always come from the torrent's own metadata or
   // the inspected manifest, never from the request. All declared files are
   // removed so sidecars cannot strand an otherwise-empty release folder.
-  if deleteFiles && item.rejectionReason==""{
+  if deleteFiles && !item.fresh && item.rejectionReason==""{
    if err:=errors.Join(e.deleteTorrentFilesLocked(item,ownedAll),e.removeLibraryFilesLocked(item,ownedAll));err!=nil{
     // The queue row is already gone; report the file error rather than
     // pretending the delete was complete.
@@ -747,6 +724,7 @@ func orderedEntries(entries map[string]*entry)[]*entry{
 func (e *engine) snapshot()[]map[string]any{
  e.mu.Lock();defer e.mu.Unlock()
  movies:=make([]map[string]any,0,len(e.entries))
+ unknown:=e.unknownOwnerLocked()
  for _,item:=range orderedEntries(e.entries){
   name:=item.title
   if name==""{name="Fetching movie metadata..."}
@@ -785,17 +763,25 @@ func (e *engine) snapshot()[]map[string]any{
    "converted":item.library!=nil,
    "progress":progress,"status":status,"files":files,"error":item.rejectionReason,
   })
+  if item.deletionPending(unknown){movies[len(movies)-1]["ownershipPending"]=true}
+  if item.hasOverview{movies[len(movies)-1]["hasOverview"]=true}
  }
  return movies
 }
-var yearPattern=regexp.MustCompile("(19[0-9]{2}|20[0-9]{2})")
+var yearPattern=regexp.MustCompile(`\b(?:19|20)[0-9]{2}\b`)
 var qualityPattern=regexp.MustCompile("(?i)\\b(2160p|1080p|720p|480p|bluray|brrip|web-dl|webrip|x264|x265|h264|h265|hevc|remux|hdr|dvdrip)\\b")
 func identify(raw string)(string,string){
- title:=strings.TrimSuffix(filepath.Base(raw),filepath.Ext(raw))
+ title:=filepath.Base(raw)
+ switch strings.ToLower(filepath.Ext(title)){
+ case ".mp4",".mkv",".avi",".mov",".webm",".m4v",".torrent":title=strings.TrimSuffix(title,filepath.Ext(title))
+ }
  title=strings.NewReplacer("."," ","_"," ","-"," ").Replace(title)
  year:=""
- if loc:=yearPattern.FindStringIndex(title);loc!=nil{
-  year=title[loc[0]:loc[1]];title=title[:loc[0]]
+ for _,loc:=range yearPattern.FindAllStringIndex(title,-1){
+  prefix:=strings.TrimSpace(strings.TrimRight(title[:loc[0]]," ([{"))
+  if prefix==""{continue}
+  year=title[loc[0]:loc[1]];title=prefix
+  break
  }
  title=qualityPattern.ReplaceAllString(title,"")
  title=strings.Join(strings.Fields(title)," ")
@@ -806,7 +792,6 @@ func (e *engine) run(ctx context.Context){
  ticker:=time.NewTicker(10*time.Second);defer ticker.Stop()
  for{
   e.finalizeLibrary()
-  e.prewarmCompleted(ctx)
   select{case <-ctx.Done():return;case <-ticker.C:}
  }
 }
@@ -819,83 +804,6 @@ func (e *engine) runMetadata(ctx context.Context){
  }
 }
 
-// completedMKVFilesLocked lists the verified .mkv files of every finished
-// torrent, keyed by hash. Only files that are fully downloaded and verified
-// qualify: a partial file cannot be transcoded.
-func (e *engine) completedMKVFilesLocked()map[string][]string{
- finished:=make(map[string][]string)
- for hash,item:=range e.entries{
-  if item==nil || item.rejectionReason!="" || !item.validated || item.torrent==nil{continue}
-  tt:=item.torrent
-  if tt.Info()==nil{continue}
-  if e.libraryDir!=""{
-   if item.paused{continue}
-   complete:=tt.Complete().Bool()
-   for _,file:=range tt.Files(){
-    path:=filepath.ToSlash(file.Path())
-    if item.prewarmed[path] || !allowedMediaPath(path) || !strings.EqualFold(filepath.Ext(path),".mkv"){continue}
-    if !complete && !item.verifiedFiles[path] && file.BytesCompleted()<file.Length(){continue}
-    if e.fileVerifiedLocked(item,tt,path){finished[hash]=append(finished[hash],path)}
-   }
-   continue
-  }
-  size,completed,_:=selectedFileStats(tt)
-  if size<=0 || !e.completedLocked(item,tt,size,completed){continue}
-  for _,path:=range e.torrentFilesLocked(item){
-   if strings.EqualFold(filepath.Ext(path),".mkv"){finished[hash]=append(finished[hash],path)}
-  }
- }
- return finished
-}
-
-// Start converting verified MKVs without waiting for a Watch request.
-func (e *engine) prewarmCompleted(ctx context.Context){
- if e.prewarm==nil{return}
- files:=e.finishedMKVs()
- if len(files)==0{return}
- for _,target:=range files{
-  select{case <-ctx.Done():return;default:}
-  e.prewarm(target.hash,target.path)
- }
-}
-
-// finishedMKV is one completed .mkv awaiting preparation.
-type finishedMKV struct{hash,path string}
-
-// finishedMKVs returns the completed MKV files not yet handed to the transcoder.
-func (e *engine) finishedMKVs()[]finishedMKV{
- e.mu.Lock()
- defer e.mu.Unlock()
- if e.libraryDir!="" && e.playback!=nil{
-  e.playback.mu.Lock()
-  busy:=false
-  for _,job:=range e.playback.jobs{
-   if job.state=="queued" || job.state=="processing"{busy=true;break}
-  }
-  e.playback.mu.Unlock()
-  if busy{return nil}
- }
- pending:=make([]finishedMKV,0)
- for hash,paths:=range e.completedMKVFilesLocked(){
-  item:=e.entries[hash]
-  if item==nil{continue}
-  for _,path:=range paths{
-   if item.prewarmed[path]{continue}
-   pending=append(pending,finishedMKV{hash:hash,path:path})
-  }
- }
- sort.Slice(pending,func(i,j int)bool{
-  if pending[i].hash!=pending[j].hash{return pending[i].hash<pending[j].hash}
-  return pending[i].path<pending[j].path
- })
- if e.libraryDir!="" && len(pending)>1{pending=pending[:1]}
- for _,target:=range pending{
-  item:=e.entries[target.hash]
-  if item.prewarmed==nil{item.prewarmed=make(map[string]bool,2)}
-  item.prewarmed[target.path]=true
- }
- return pending
-}
 func (e *engine) refreshMetadata(ctx context.Context){
  type candidate struct{hash,title,year string;original *entry}
  pending:=make([]candidate,0)
@@ -906,7 +814,7 @@ func (e *engine) refreshMetadata(ctx context.Context){
   title,year:=item.title,item.year
   if item.library==nil{
    if item.torrent==nil || item.torrent.Info()==nil{continue}
-   title,year=identify(item.torrent.Name())
+   if title=="" || item.poster==""{title,year=identify(item.torrent.Name())}
   }
   if title==""{continue}
   item.title=title;item.year=year
@@ -937,12 +845,14 @@ func (e *engine) refreshMetadata(ctx context.Context){
    defer wg.Done()
    for item:=range next{
     if ctx.Err()!=nil{return}
-    title,year,poster,backdrop,rating,genre:=lookupMovie(ctx,key,item.title,item.year)
-    if title==""{continue}
+    info:=searchMovie(ctx,"https://api.themoviedb.org/3/search/movie",item.title,item.year,key)
+    if info.Title==""{continue}
     e.mu.Lock()
     if current:=e.entries[item.hash];current==item.original && current.rejectionReason=="" && e.tmdbKey==key{
-     current.title=title;current.year=year;current.genre=genre;current.poster=poster;current.backdrop=backdrop;current.rating=rating;current.lookedUp=true
-     _,_=e.db.Exec("UPDATE torrents SET title=?,year=?,genre=?,poster=?,backdrop=?,rating=?,looked_up=1 WHERE hash=?",title,year,genre,poster,backdrop,rating,item.hash)
+     if _,err:=e.db.Exec("UPDATE torrents SET title=?,year=?,genre=?,poster=?,backdrop=?,rating=?,overview=?,looked_up=1 WHERE hash=?",info.Title,info.Year,info.Genre,info.Poster,info.Backdrop,info.Rating,info.Overview,item.hash);err==nil{
+      current.title=info.Title;current.year=info.Year;current.genre=info.Genre;current.poster=info.Poster;current.backdrop=info.Backdrop
+      current.rating=info.Rating;current.hasOverview=info.Overview!="";current.lookedUp=true
+     }
     }
     e.mu.Unlock()
    }
@@ -960,53 +870,68 @@ func (e *engine) refreshMetadata(ctx context.Context){
  close(next)
  wg.Wait()
 }
-// TMDB vote_average is a rating from 0 to 10. Zero means not yet rated.
-func parseTMDBMovie(data io.Reader, fallbackYear string)(string,string,string,string,float64,string,error){
- var result struct {
-  Results []struct{
-   Title string `json:"title"`
-   ReleaseDate string `json:"release_date"`
-   PosterPath string `json:"poster_path"`
-   BackdropPath string `json:"backdrop_path"`
-   Rating float64 `json:"vote_average"`
-   GenreIDs []int `json:"genre_ids"`
-  } `json:"results"`
+// Keep descriptions out of the recurring event stream. Only the featured
+// movie needs one, and the metadata lookup already returns it.
+func ensureOverviewSchema(db *sql.DB)error{
+ var count int
+ if err:=db.QueryRow("SELECT count(*) FROM pragma_table_info('torrents') WHERE name='overview'").Scan(&count);err!=nil{return err}
+ if count!=0{return nil}
+ tx,err:=db.Begin()
+ if err!=nil{return err}
+ defer tx.Rollback()
+ if _,err=tx.Exec("ALTER TABLE torrents ADD COLUMN overview TEXT NOT NULL DEFAULT ''");err!=nil{return err}
+ if _,err=tx.Exec("UPDATE torrents SET looked_up=0 WHERE looked_up=1 AND rejection_reason=''");err!=nil{return err}
+ return tx.Commit()
+}
+
+func (a *application) movieOverview(w http.ResponseWriter,r *http.Request){
+ var overview string
+ if err:=a.db.QueryRowContext(r.Context(),"SELECT overview FROM torrents WHERE hash=?",r.PathValue("hash")).Scan(&overview);err!=nil{
+  fail(w,http.StatusNotFound,"Movie unavailable.")
+  return
  }
- if err:=json.NewDecoder(io.LimitReader(data,1<<20)).Decode(&result);err!=nil{return "","","","",0,"",err}
- if len(result.Results)==0{return "","","","",0,"",nil}
+ w.Header().Set("Cache-Control","private, no-store")
+ respond(w,http.StatusOK,map[string]string{"overview":overview})
+}
+
+type movieMetadata struct{
+ Title string `json:"title"`
+ ReleaseDate string `json:"release_date"`
+ Poster string `json:"poster_path"`
+ Backdrop string `json:"backdrop_path"`
+ Rating float64 `json:"vote_average"`
+ GenreIDs []int `json:"genre_ids"`
+ Overview string `json:"overview"`
+ Year,Genre string `json:"-"`
+}
+
+func readMovieMetadata(data io.Reader,fallbackYear string)(movieMetadata,error){
+ var result struct{Results []movieMetadata `json:"results"`}
+ if err:=json.NewDecoder(io.LimitReader(data,1<<20)).Decode(&result);err!=nil{return movieMetadata{},err}
+ if len(result.Results)==0{return movieMetadata{},nil}
  first:=result.Results[0]
- year:=fallbackYear
- if len(first.ReleaseDate)>=4{year=first.ReleaseDate[:4]}
- rating:=first.Rating
- if rating<0 || rating>10 || rating!=rating{rating=0}
- return first.Title,year,first.PosterPath,first.BackdropPath,rating,firstMovieGenre(first.GenreIDs),nil
+ first.Year=fallbackYear
+ if len(first.ReleaseDate)>=4{first.Year=first.ReleaseDate[:4]}
+ if first.Rating<0 || first.Rating>10{first.Rating=0}
+ first.Genre=firstMovieGenre(first.GenreIDs)
+ first.Overview=strings.TrimSpace(first.Overview)
+ return first,nil
 }
 
-func lookupMovie(ctx context.Context,key,title,year string)(string,string,string,string,float64,string){
- return lookupMovieURL(ctx,"https://api.themoviedb.org/3/search/movie",title,year,key)
-}
-
-// lookupMovieURL is lookupMovie with the endpoint injected, so the lookup can
-// be exercised against a stub without reaching TMDB.
-func lookupMovieURL(ctx context.Context,endpoint,title,year string,key ...string)(string,string,string,string,float64,string){
+func searchMovie(ctx context.Context,endpoint,title,year,key string)movieMetadata{
  q:=url.Values{"query":{title},"include_adult":{"false"}}
  if year!=""{q.Set("year",year)}
- endpoint=endpoint+"?"+q.Encode()
  reqCtx,cancel:=context.WithTimeout(ctx,8*time.Second);defer cancel()
- request,err:=http.NewRequestWithContext(reqCtx,"GET",endpoint,nil)
- if err!=nil{return "","","","",0,""}
- if len(key)>0{applyTMDBAuthentication(request,key[0])}
- client:=&http.Client{
-  Timeout:8*time.Second,
-  CheckRedirect:func(_ *http.Request,_ []*http.Request)error{return http.ErrUseLastResponse},
- }
+ request,err:=http.NewRequestWithContext(reqCtx,"GET",endpoint+"?"+q.Encode(),nil)
+ if err!=nil{return movieMetadata{}}
+ if key!=""{applyTMDBAuthentication(request,key)}
+ client:=&http.Client{CheckRedirect:func(_ *http.Request,_ []*http.Request)error{return http.ErrUseLastResponse}}
  response,err:=client.Do(request)
- if err!=nil{return "","","","",0,""}
+ if err!=nil{return movieMetadata{}}
  defer response.Body.Close()
- if response.StatusCode!=http.StatusOK{return "","","","",0,""}
- resultTitle,resultYear,poster,backdrop,rating,genre,err:=parseTMDBMovie(response.Body,year)
- if err!=nil{return "","","","",0,""}
- return resultTitle,resultYear,poster,backdrop,rating,genre
+ if response.StatusCode!=http.StatusOK{return movieMetadata{}}
+ info,_:=readMovieMetadata(response.Body,year)
+ return info
 }
 func (a *application) addMagnet(w http.ResponseWriter,r *http.Request){
  var req map[string]string
@@ -1019,13 +944,8 @@ func (a *application) addMagnet(w http.ResponseWriter,r *http.Request){
 func (a *application) torrentAction(w http.ResponseWriter,r *http.Request){
  hash:=r.PathValue("hash");action:=r.PathValue("action")
  if !mediaHashPattern.MatchString(hash){fail(w,400,"invalid torrent hash");return}
- // Deleting a torrent now always removes its downloaded files too, so the
- // queue entry and the payload can never disagree. {"keepFiles":true} remains
- // available for tooling that deliberately wants the bytes left on disk.
- //
- // deleteFiles is accepted and ignored: it is what the browser sends for a
- // delete, and readJSON rejects unknown fields, so declaring it is what keeps
- // the button from failing with "invalid request" and deleting nothing.
+ // File deletion is the default. The queue offers keepFiles when ownership
+ // is unresolved, and the engine rechecks before any destructive removal.
  var req struct{
   KeepFiles bool `json:"keepFiles"`
   DeleteFiles bool `json:"deleteFiles"`
@@ -1034,6 +954,7 @@ func (a *application) torrentAction(w http.ResponseWriter,r *http.Request){
   if !readJSON(w,r,&req){return}
  }
  err:=a.engine.action(hash,action,action=="remove" && !req.KeepFiles)
+ if errors.Is(err,errOwnershipPending){fail(w,http.StatusConflict,err.Error());return}
  if err!=nil{fail(w,400,err.Error());return}
  respond(w,200,map[string]bool{"ok":true})
 }

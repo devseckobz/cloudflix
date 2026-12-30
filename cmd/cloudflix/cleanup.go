@@ -79,32 +79,9 @@ func reclaimableMediaName(path string)bool{
  return false
 }
 
-// expectedFilesLocked builds the set of paths, relative to the downloads root,
-// that some queued torrent owns right now. Both the completed name and the
-// in-progress ".part" name are included.
-func (e *engine) expectedFilesLocked()(map[string]bool,error){
- expected:=make(map[string]bool)
- for _,item:=range e.entries{
-  if item==nil{continue}
-  // Metadata still loading: the file list is unknowable, so refuse to judge
-  // what is garbage rather than risk deleting a live download.
-  if item.torrent!=nil && item.torrent.Info()==nil && item.rejectionReason==""{
-   return nil,errors.New("the queue is still loading torrent metadata. Nothing was deleted; try again once the queue settles.")
-  }
-  // Every declared path, not just media: sidecars are reclaimable too, so a
-  // live torrent's own .nfo/.jpg must be protected or Clean up would delete
-  // files belonging to a download the user still has.
-  for _,path:=range e.torrentAllFilesLocked(item){
-   expected[path]=true
-   expected[path+partSuffix]=true
-  }
- }
- return expected,nil
-}
-
 func (e *engine) scanLeftovers()(cleanupPreview,error){
  e.mu.Lock()
- expected,err:=e.expectedFilesLocked()
+ expected,err:=e.claimsLocked(nil)
  keys:=e.expectedPlaybackKeysLocked()
  e.mu.Unlock()
  if err!=nil{return cleanupPreview{},err}
@@ -122,6 +99,7 @@ func (e *engine) expectedPlaybackKeysLocked()map[string]bool{
  if e.cacheDir=="" && e.libraryDir==""{return keys}
  for _,item:=range e.entries{
   if item==nil{continue}
+  if item.owner!=nil{for _,key:=range item.owner.Playback{keys[key]=true}}
   if item.library!=nil{
    for _,file:=range item.library.Files{
     if file.Stored!=""{keys[strings.SplitN(file.Stored,".",2)[0]]=true}
@@ -176,7 +154,7 @@ func (e *engine) walkCacheDirectory(dir,label string,keys map[string]bool,previe
 }
 
 // visit can remove a candidate. Only candidates it accepts are counted.
-func (e *engine) walkLeftovers(expected map[string]bool,visit func(leftoverFile)bool)(cleanupPreview,error){
+func (e *engine) walkLeftovers(expected fileClaims,visit func(leftoverFile)bool)(cleanupPreview,error){
  var preview cleanupPreview
  preview.Files=make([]leftoverFile,0)
  walkErr:=filepath.WalkDir(e.downloads,func(absolute string,d fs.DirEntry,err error)error{
@@ -194,7 +172,7 @@ func (e *engine) walkLeftovers(expected map[string]bool,visit func(leftoverFile)
   path:=filepath.ToSlash(rel)
   if !reclaimableMediaName(path){return nil}
   preview.Scanned++
-  if expected[path] || expected[strings.TrimSuffix(path,partSuffix)]{return nil}
+  if expected.contains(path){return nil}
   size:=int64(0)
   if info,statErr:=d.Info();statErr==nil{size=info.Size()}
   file:=leftoverFile{Path:path,Size:size}
@@ -214,7 +192,7 @@ func (e *engine) removeLeftovers()(cleanupPreview,error){
  // Keep ownership stable from the scan through the last unlink.
  e.mu.Lock()
  defer e.mu.Unlock()
- expected,err:=e.expectedFilesLocked()
+ expected,err:=e.claimsLocked(nil)
  if err!=nil{return cleanupPreview{},err}
 
  root,err:=os.OpenRoot(e.downloads)

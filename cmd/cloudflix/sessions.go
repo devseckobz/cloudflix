@@ -118,6 +118,18 @@ func (a *application) movie(hash string)(string,bool,bool){
  return a.engine.movieState(hash)
 }
 
+// A progress write only needs membership. Avoid walking the torrent's files
+// and constructing a complete playback snapshot on every heartbeat.
+func (a *application) movieKnown(hash string)bool{
+ if a.movieInfo!=nil{_,_,known:=a.movieInfo(hash);return known}
+ e:=a.engine
+ if e==nil{return false}
+ e.mu.Lock()
+ defer e.mu.Unlock()
+ item:=e.entries[hash]
+ return item!=nil && item.rejectionReason==""
+}
+
 // Only a finished download offers a resumable position.
 func (e *engine) movieState(hash string)(string,bool,bool){
  e.mu.Lock()
@@ -150,7 +162,7 @@ func (a *application) sessionResume(w http.ResponseWriter,r *http.Request){
  var updatedAt int64
  err:=a.db.QueryRowContext(r.Context(),"SELECT watching_hash,watching_position,watching_updated_at FROM sessions WHERE token_hash=?",sum).Scan(&hash,&position,&updatedAt)
  if err!=nil && !errors.Is(err,sql.ErrNoRows){fail(w,http.StatusInternalServerError,"session unavailable");return}
- respond(w,http.StatusOK,map[string]any{"resume":a.resumeView(hash,position,updatedAt)})
+ respond(w,http.StatusOK,map[string]any{"sessionId":shortSessionID(sum),"resume":a.resumeView(hash,position,updatedAt)})
 }
 
 func (a *application) sessionWatching(w http.ResponseWriter,r *http.Request){
@@ -159,6 +171,7 @@ func (a *application) sessionWatching(w http.ResponseWriter,r *http.Request){
  var req struct{
   Hash string `json:"hash"`
   Position float64 `json:"position"`
+  Paused bool `json:"paused"`
  }
  if !readJSON(w,r,&req){return}
  hash:=req.Hash
@@ -167,10 +180,10 @@ func (a *application) sessionWatching(w http.ResponseWriter,r *http.Request){
  if position>maxWatchingPosition{position=maxWatchingPosition}
  var updatedAt int64
  if hash!="" && position>0{
-  // A movie that is still downloading is known but not resumable yet; only an
-  // infohash absent from the catalog is rejected.
-  if _,_,known:=a.movie(hash);!known{fail(w,http.StatusBadRequest,"unknown movie");return}
-  updatedAt=time.Now().Unix()
+  // Downloads are known before they are resumable.
+  if !a.movieKnown(hash){fail(w,http.StatusBadRequest,"unknown movie");return}
+  // A paused movie keeps its resume point without a live heartbeat.
+  if !req.Paused{updatedAt=time.Now().Unix()}
  }else{
   hash=""
   position=0

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" preserveAspectRatio="xMidYMid slice">
+ <defs>
+  <linearGradient id="sky" x2="0" y2="1">
+   <stop stop-color="#24253f"/><stop offset=".48" stop-color="#ef935d"/><stop offset="1" stop-color="#f9d89e"/>
+  </linearGradient>
+  <linearGradient id="moon" x2=".3" y2="1">
+   <stop stop-color="#181a30"/><stop offset=".65" stop-color="#313148"/><stop offset="1" stop-color="#cf7650"/>
+  </linearGradient>
+  <pattern id="stars" width="323" height="140" patternUnits="userSpaceOnUse">
+   <path stroke="#fff" stroke-width="1.8" stroke-linecap="round" d="M17 41h0m112 24h0m76-10h0m115 75h0m-57-92h0m-81 78h0m-90-12h0M56 10h0"/>
+  </pattern>
+  <path id="pine" d="M0 0l-7 31 4-3-10 26 6-4-11 31h36L7 50l6 4-10-26 4 3z"/>
+  <g id="trees" fill="#171725"><use href="#pine"/><use href="#pine" transform="translate(18 20) scale(.8)"/><use href="#pine" transform="translate(36 -22) scale(1.4)"/><use href="#pine" transform="translate(60 12)"/></g>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h1200v600H0z"/>
+ <path fill="url(#stars)" opacity=".6" d="M0 0h1200v240H0z"/>
+ <circle fill="#ffd493" cx="850" cy="237" r="121"/>
+ <circle fill="url(#moon)" cx="845" cy="231" r="116"/>
+ <path fill="#824c49" d="M0 251l236 30 348-61 142 70 55-15 64 23 129-45 226-3v350H0z"/>
+ <path fill="#5b3b45" d="M0 230l342 54 146-59 56 13 122 101 62 7 43 20 123-26 56-32 41 11 112-96 97 74v303H0z"/>
+ <path fill="#392f42" d="M0 194l290 24 75-36 90 74 106 19 106 101 127 50 162-31 98-95 40-18 106-101v419H0z"/>
+ <path fill="#28253b" d="M0 190l316 59 92 81 94 28 133 79 81 7 36 55 180-18 145-96 123-87v302H0z"/>
+ <g>
+  <use href="#trees" x="557" y="375"/><use href="#trees" x="630" y="399"/>
+  <use href="#trees" transform="translate(698 441) scale(.6)"/><use href="#trees" transform="translate(749 446) scale(.45)"/>
+  <use href="#trees" transform="translate(929 440) scale(.5)"/><use href="#trees" transform="translate(968 401) scale(.8)"/>
+  <use href="#trees" x="1021" y="385"/><use href="#trees" x="1088" y="345"/><use href="#trees" x="1153" y="307"/>
+ </g>
+ <path fill="#171725" d="M0 305l560 116 165 57 118-33 43 2 24 20 80-16 210-99v248H0z"/>
+ <g transform="translate(850 446) scale(1.4)" fill="#090d18">
+  <circle cy="-49" r="6"/><path d="M-9 -40Q0 -50 9 -40L14 -18 8 -17 6 -30 6 -17 11 0H4L0 -15 -5 0H-11L-7 -18 -6 -32 -11 -19Z"/>
+ </g>
+</svg>

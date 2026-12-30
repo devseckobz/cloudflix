@@ -12,13 +12,14 @@ const topbar=component.slice(component.indexOf('<header class="topbar">'),compon
 const download=component.slice(downloadStart,component.indexOf('   {/if}\n   <footer',downloadStart))
 
 test('Home shows completed movie cards with title, year and TMDB ratings',()=>{
- assert.match(component,/selectLibraryPage\(movies,search,libraryPage,10\)/)
+ assert.match(component,/selectLibraryPage\(movies,search,libraryPage,10,'recent'\)/)
  assert.match(home,/libraryView\.movies/)
  assert.match(home,/movie\.rating\.toFixed\(1\)/)
  assert.match(home,/movie\.year/)
  assert.match(topbar,/Search downloaded movies/)
  assert.doesNotMatch(home,/class="stat-grid"/)
- assert.doesNotMatch(home,/class="hero"/)
+ assert.match(home,/onclick=\{watchFeature\}/)
+ assert.match(home,/featureMarker\?'Resume':'Watch now'/)
  assert.doesNotMatch(home,/YOUR PERSONAL MOVIE HUB/)
  assert.doesNotMatch(home,/PRIVATE SCREENING ROOM/)
  assert.doesNotMatch(home,/The collection/)
@@ -45,7 +46,7 @@ test('Home puts boxed pagination above the results count below the grid',()=>{
  assert.ok(home.indexOf('class="library-results-count"') > home.indexOf('class="library-bottom-pagination"'))
 })
 
-test('Stats moved to Downloader and sidebar has no extra library section',()=>{
+test('stats stay on Downloader and the header has no duplicate library section',()=>{
  assert.match(download,/class="stat-grid downloader-stats"/)
  assert.doesNotMatch(component,/YOUR LIBRARY/)
  assert.doesNotMatch(component,/All movies <span/)

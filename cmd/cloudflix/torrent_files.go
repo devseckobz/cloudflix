@@ -27,13 +27,11 @@ func (e *engine) beginRejectedFileInspectionLocked(item *entry){
   item.fileInspectionError="Too many file inspections are running. Retry shortly."
   return
  }
- spec,err:=torrent.TorrentSpecFromMagnetUri(item.magnet)
+ spec,err:=metadataSpec(item.magnet)
  if err!=nil{
   item.fileInspectionError="The stored magnet link is invalid."
   return
  }
- spec.DisallowDataDownload=true
- spec.DisallowDataUpload=true
  tt,created,err:=e.client.AddTorrentSpec(spec)
  if err!=nil{
   item.fileInspectionError="Unable to inspect this magnet's metadata. Retry shortly."
@@ -94,6 +92,13 @@ func (e *engine) awaitRejectedFileMetadata(item *entry,tt *torrent.Torrent,cance
   manifest.Total=len(files)
   item.fileManifest=&manifest
   item.fileInspectionError=""
+  // An older storage rejection may have followed a partial download. Recover
+  // its complete ownership set while the full metadata is still available.
+  if item.owner!=nil && len(item.owner.Paths)==0{
+   if err:=e.recordOwnershipLocked(item);err!=nil{
+    item.fileInspectionError="Could not save file ownership. File cleanup remains unavailable."
+   }
+  }
  }else{
   item.fileInspectionError="Could not retrieve torrent filenames from peers. Check that the magnet still has available metadata sources, then retry."
  }

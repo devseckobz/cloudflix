@@ -119,12 +119,9 @@ func planTranscode(profile hostProfile,height int,permanent bool)transcodeDecisi
 
  total:=profile.TotalBytes
  if total==0{total=profile.AvailableBytes}
- // Free memory is the real constraint; the ceiling is only a fallback for a
- // host that cannot report what is free (no /proc, an exotic runtime). Falling
- // back to the total when free memory is merely *small* would ignore the
- // constraint entirely, which is how a busy 2 GB box would start a 4K encode.
+ // Sampling already handled unknown readings. Never turn zero headroom into
+ // a full memory budget.
  availability:=profile.AvailableBytes
- if availability==0{availability=total}
  reserve:=memoryReserve(total)
  budget:=uint64(0)
  if availability>reserve{budget=availability-reserve}

@@ -18,22 +18,24 @@
  import * as Avatar from '$lib/components/ui/avatar/index.js'
  import { Skeleton } from '$lib/components/ui/skeleton/index.js'
  import { Toggle } from '$lib/components/ui/toggle/index.js'
- import * as Select from '$lib/components/ui/select/index.js'
  import { confirmDialog } from '$lib/components/ui/alert-dialog/index.js'
  import { Toaster, toast } from '$lib/components/ui/sonner/index.js'
  import { selectLibraryPage, countDownloading, movieSignature } from './lib/library.js'
  import {audioTrackOptions,findPlayback,mediaURL,saveMedia} from './lib/media.js'
+ import {createProgressWriter,loadMarkers,progressPosition,storeMarkers,withMarker} from './lib/watch-progress.js'
+ import {createPoll} from './lib/poll.js'
  import {createVersionReloadMonitor} from './lib/version-reload.js'
  import {applySubtitleSelection} from './lib/subtitles.js'
- import {findSavedAudio,findSavedCaption,loadPlaybackPreferences,needsExplicitAudioSelection,savePlaybackPreferences} from './lib/playback-preferences.js'
+ import {findSavedAudio,findSavedCaption,loadPlaybackPreferences,missingNativeAudio,needsExplicitAudioSelection,savePlaybackPreferences} from './lib/playback-preferences.js'
  import type {PlaybackPreferences} from './lib/playback-preferences.js'
  import {directionalControl,focusableControls,isTVBrowser,playerKey} from './lib/player-navigation.js'
  import {attachHLS,supportsHLS,constrainedSource,directRecovery,initialQuality,playableAhead,slowStart} from './lib/hls-player.js'
+ import {assessDecoder,copyMode,monitorPlayback} from './lib/engine.js'
  import {copyToClipboard} from './lib/clipboard.js'
  import {browserLabel,clientDetail,describeSession} from './lib/user-agent.js'
- import { Film, House, Download, Search, Pause, Play, Trash2, HardDrive, HardDriveDownload, Database, Settings, LogOut, Plus, X, CheckCircle2, Shield, Clapperboard, AlertCircle, Star, ChevronLeft, ChevronRight, Maximize2, MonitorPlay, MonitorSmartphone, Users, RefreshCw, ArrowUpCircle, Files, Copy, DownloadCloud, Subtitles, Volume2 } from '@lucide/svelte'
+ import { Film, Download, Search, Pause, Play, Trash2, HardDrive, HardDriveDownload, Database, Settings, LogOut, Plus, X, CheckCircle2, Shield, Clapperboard, AlertCircle, Star, ChevronLeft, ChevronRight, Maximize2, MonitorPlay, MonitorSmartphone, Users, RefreshCw, ArrowUpCircle, Files, Copy, DownloadCloud, Subtitles, Volume2 } from '@lucide/svelte'
 
- type Movie = {hash:string,title:string,year:string,genre:string,poster:string,backdrop:string,rating:number,size:number,completed:number,progress:number,status:string,converted?:boolean,error?:string,files:{path:string,size:number,completed?:number}[]}
+ type Movie = {hash:string,title:string,year:string,genre:string,poster:string,backdrop:string,rating:number,size:number,completed:number,progress:number,status:string,hasOverview?:boolean,ownershipPending?:boolean,converted?:boolean,error?:string,files:{path:string,size:number,completed?:number}[]}
  type InspectedFile = {path:string,size:number,selected:boolean}
  type FileInspection = {available:boolean,fetching?:boolean,files:InspectedFile[],total:number,truncated?:boolean,rejected:boolean,reason:string,message?:string}
  type ResumeState = {hash:string,position:number,title?:string,updatedAt?:number}
@@ -45,7 +47,6 @@
  let movies = $state<Movie[]>([])
  type Storage = {known:boolean,total:number,free:number,reserved:number,available:number,headroom:number,error?:string}
  let storage = $state<Storage|null>(null)
- const storageUsed = $derived(storage?.known&&storage.total>0?Math.min(100,100*(storage.total-storage.free)/storage.total):0)
  let error = $state('')
  let magnet = $state('')
  let magnetDialog = $state<{title:string,magnet:string}|null>(null)
@@ -69,7 +70,13 @@
  let playbackVolume = $state(1)
  let playbackMuted = $state(false)
  let playbackError = $state('')
- let compatibleStream = $state<{path:string,attempt:number,start:number,duration:number,play:boolean,audioIndex?:number,quality:number,adaptive:boolean}|null>(null)
+ let compatibleStream = $state<{path:string,attempt:number,start:number,duration:number,play:boolean,audioIndex?:number,quality:number,adaptive:boolean,copy?:'remux'|'audio'}|null>(null)
+ let decoder:{usable?:boolean,efficient?:boolean}|undefined
+ let copyRejected=false
+ let openedAt=0
+ let directErrorTimer:ReturnType<typeof setTimeout>|undefined
+ let detailsOpen=$state(false)
+ let details=$state<string[]>([])
  let qualityMode=$state('auto')
  let directAutoplay=$state(true)
  let lastWait=0
@@ -78,11 +85,11 @@
  let stallTimer:ReturnType<typeof setTimeout>|undefined
  const cancelStall=()=>{clearTimeout(stallTimer);stallTimer=undefined}
  const supportsCompatibleStream = typeof document!=='undefined'&&supportsHLS(document.createElement('video'))
- const network=()=>(navigator as Navigator & {connection?:{downlink?:number,saveData?:boolean}}).connection
+ const network=()=>(navigator as Navigator & {connection?:{downlink?:number,saveData?:boolean,effectiveType?:string}}).connection
  let autoplayTimelineSeek=false
  let audioInspectionComplete=false
  let fallbackRequested=false
- let audioInfo = $state<{present:boolean,needsCompatibility:boolean,videoCompatible?:boolean,duration?:number,tracks?:Parameters<typeof audioTrackOptions>[0]}|null>(null)
+ let audioInfo = $state<Parameters<typeof assessDecoder>[0]&{present:boolean,needsCompatibility:boolean,videoCompatible?:boolean,duration?:number,tracks?:Parameters<typeof audioTrackOptions>[0]}|null>(null)
  type NativeAudioTracks = ArrayLike<{enabled:boolean}>&EventTarget
  let nativeAudioIndex = $state<number|null>(null)
  let canSelectNativeAudio = $state(false)
@@ -113,6 +120,15 @@
  let resumeSeekPending = $state(false)
  let watchingTimer:ReturnType<typeof setInterval>|undefined
  let closingTheater = false
+ let markerSession=''
+ let markers=$state<ReturnType<typeof loadMarkers>>([])
+ const playbackMarker=(hash:string)=>markers.find(entry=>entry.hash===hash)
+ const recentPlayback=$derived(markers.find(entry=>movies.some(movie=>movie.hash===entry.hash&&movie.status==='completed')))
+ const resetMarkers=()=>{
+  storeMarkers(markerSession,[])
+  markers=[]
+  markerSession=''
+ }
  // Settings → Active Sessions.
  let sessions = $state<SessionInfo[]>([])
  let sessionsLoading = $state(false)
@@ -127,11 +143,33 @@
  let leftoverScan:Promise<void>|undefined
  // Ignore the initial server version; reload only when the running binary changes.
  const versionMonitor=createVersionReloadMonitor(()=>window.location.reload())
+ let searchOpen=$state(false)
+ let searchInput=$state<HTMLInputElement>()
+ let searchToggle=$state<HTMLButtonElement>()
+ const toggleSearch=async()=>{
+  if(page!=='home')navigate('home')
+  searchOpen=!searchOpen
+  if(!searchOpen)searchLibrary('')
+  await tick()
+  if(searchOpen)searchInput?.focus()
+  else searchToggle?.focus()
+ }
+ const addMagnet=async()=>{
+  navigate('downloader')
+  await tick()
+  document.getElementById('magnet')?.focus()
+ }
  const navigate=(destination:'home'|'downloader'|'settings')=>{
+   if(destination==='home'){
+    searchOpen=false
+    search=''
+    libraryPage=1
+    spotlightHash=''
+   }
+   page=destination
    if(destination==='settings'||destination==='downloader')void loadSettings()
    if(destination==='downloader')void scanLeftovers()
    if(destination==='settings')void loadSessions()
-   page=destination
    window.scrollTo(0,0)
    const path=destination==='home'?'/':destination==='settings'?'/settings':'/downloader'
    if(window.location.pathname!==path)window.history.pushState({},'',path)
@@ -166,6 +204,7 @@
  }
  const poster=(path:string)=>path?'https://image.tmdb.org/t/p/w500'+path:''
  const backdrop=(path:string)=>path?'https://image.tmdb.org/t/p/w1280'+path:''
+ const coverScene=(movie:Movie)=>Number.parseInt(movie.hash.slice(-2),16)%5
  const videoPoster=(movie:Movie)=>{
    const link=network()
    if(link?.saveData||(link?.downlink&&link.downlink<=2))return undefined
@@ -173,7 +212,31 @@
  }
  const completed = $derived(movies.filter(m=>m.status==='completed').length)
  const active = $derived(countDownloading(movies))
- const libraryView = $derived(selectLibraryPage(movies,search,libraryPage,10))
+ const libraryView = $derived(selectLibraryPage(movies,search,libraryPage,10,'recent'))
+ let spotlightHash=$state('')
+ const features=$derived(movies.filter(movie=>movie.status==='completed').reverse())
+ const featured=$derived(features.find(movie=>movie.hash===spotlightHash)??features.find(movie=>movie.hash===recentPlayback?.hash)??features[0])
+ const featureMarker=$derived(featured?playbackMarker(featured.hash):undefined)
+ let overview=$state('')
+ const overviewHash=$derived(page==='home'&&!searchOpen&&libraryView.page===1&&featured?.hasOverview?featured.hash:'')
+ $effect(()=>{
+  const hash=overviewHash
+  overview=''
+  if(!hash)return
+  const controller=new AbortController()
+  void call('movies/'+encodeURIComponent(hash)+'/overview','GET',undefined,controller.signal).then(data=>{
+   if(!controller.signal.aborted&&typeof data.overview==='string')overview=data.overview
+  }).catch(()=>{})
+  return ()=>controller.abort()
+ })
+ const rotateFeature=(direction:number)=>{
+  const index=features.indexOf(featured)
+  if(index>=0)spotlightHash=features[(index+direction+features.length)%features.length].hash
+ }
+ const watchFeature=()=>{
+  if(!featured)return
+  openMovie(featured)
+ }
  const changeLibraryPage=async(next:number)=>{
    libraryPage=next
    await tick()
@@ -187,7 +250,9 @@
    window.scrollTo(0,0)
  }
  const queueItems = $derived(movies.filter(m=>queueFilter==='all'||(queueFilter==='active'&&m.status!=='completed'&&m.status!=='rejected')||(queueFilter==='completed'&&m.status==='completed')))
- const selectedPlayback = $derived(selected?findPlayback(selected.files):{video:null,subtitles:[]})
+ let videoPath=$state<string>()
+ const selectedPlayback = $derived(findPlayback(selected?.files??[],videoPath))
+ const videoChoices=$derived(selectedPlayback.videos)
  const selectedIsMKV = $derived(Boolean(selectedPlayback.video?.path.toLowerCase().endsWith('.mkv')))
  const activeCompatibleStream = $derived(compatibleStream?.path===selectedPlayback.video?.path?compatibleStream:null)
  const audioOptions = $derived(audioTrackOptions(audioInfo?.tracks??[]))
@@ -200,8 +265,8 @@
    :'')
  const playbackVideoURL = $derived(selected&&selectedPlayback.video
    ?(activeCompatibleStream
-     ?'/api/playback/'+encodeURIComponent(selected.hash)+'/hls.m3u8?path='+encodeURIComponent(selectedPlayback.video.path)+'&start='+activeCompatibleStream.start+'&attempt='+activeCompatibleStream.attempt
-       +(activeCompatibleStream.adaptive?'&quality=auto&initial=':'&quality=')+activeCompatibleStream.quality
+     ?'/api/playback/'+encodeURIComponent(selected.hash)+(activeCompatibleStream.copy?'/copy.m3u8?path=':'/hls.m3u8?path=')+encodeURIComponent(selectedPlayback.video.path)+'&start='+activeCompatibleStream.start+'&attempt='+activeCompatibleStream.attempt
+       +(activeCompatibleStream.copy?'':(activeCompatibleStream.adaptive?'&quality=auto&initial=':'&quality=')+activeCompatibleStream.quality)
        +(activeCompatibleStream.audioIndex===undefined?'':'&audio='+activeCompatibleStream.audioIndex)
      :mediaURL(selected.hash,selectedPlayback.video.path))
    :'')
@@ -212,6 +277,7 @@
  const statusLabel=(status:string)=>status==='metadata'?'Checking files':status==='completed'?'Completed':status==='downloading'?'Downloading':status==='paused'?'Paused':status==='rejected'?'Rejected':status
  const returnToPIN=()=>{
    if(auth!=='ready')return
+   resetMarkers()
    auth='login'
    disconnect()
    window.location.reload()
@@ -233,7 +299,7 @@
      if(response.status===403)throw new Error('Login request was rejected by the server. Reload this page and try again.')
      if(response.status===401 && path==='auth/login')throw new Error('Incorrect PIN. Check the six digits and try again.')
      if(response.status===401)returnToPIN()
-     throw new Error(result.error||'Server error (HTTP '+response.status+').')
+     throw Object.assign(new Error(result.error||'Server error (HTTP '+response.status+').'),{status:response.status})
    }
    return result
  }
@@ -257,16 +323,31 @@
  }
  $effect(()=>{if(playbackTracks.length)syncSubtitleTracks()})
  // ---------------------------------------------------------------- resume state
- const postWatching=async(hash:string,position:number)=>{
-  try{await call('session/watching','POST',{hash,position:Math.max(0,Number(position)||0)})}catch{}
- }
+ let reportedPause=false
+ const postWatching=createProgressWriter(async(hash,position,paused)=>{
+  if(auth!=='ready')return
+  const controller=new AbortController()
+  const timeout=setTimeout(()=>controller.abort(),10000)
+  try{await call('session/watching','POST',{hash,position:Math.max(0,position),paused:paused||undefined},controller.signal)}
+  finally{clearTimeout(timeout)}
+ })
  const moviePosition=(video:HTMLVideoElement|null)=>video?.currentTime??0
- const saveProgressNow=()=>{
+ const saveProgressNow=(reason:Parameters<typeof progressPosition>[1]='tick')=>{
   const video=playerVideo
   const movie=selected
-  if(closingTheater||!video||!movie||movie.status!=='completed')return
-  if(video.readyState<1||!Number.isFinite(video.currentTime)||video.currentTime<=0)return
-  void postWatching(movie.hash,moviePosition(video))
+  if(closingTheater||auth!=='ready'||!video||!movie||movie.status!=='completed'||resumeSeekPending)return
+  const position=progressPosition(video,reason)
+  if(position===null)return
+  const path=selectedPlayback.video?.path
+  const duration=streamDuration||video.duration
+  if(path&&(position===0||Number.isFinite(duration)&&duration>0)){
+   markers=withMarker(markers,{hash:movie.hash,path,position,duration})
+   storeMarkers(markerSession,markers)
+  }
+  if(reason!=='dismiss'){
+   reportedPause=video.paused&&position>0
+   void postWatching(movie.hash,position,reportedPause)
+  }
  }
  const startWatchingTimer=()=>{
   stopWatchingTimer()
@@ -306,9 +387,14 @@
   void applyResumeSeek()
   if(playerVideo?.autoplay&&!activeCompatibleStream)scheduleRecovery(playerVideo,'startup')
  }
- const handlePause=()=>{if(!closingTheater)saveProgressNow()}
+ const handlePause=(event:Event)=>{
+  if(event.currentTarget!==playerVideo||!playerVideo?.paused)return
+  stopWatchingTimer()
+  saveProgressNow('pause')
+ }
  const scheduleRecovery=(video:HTMLVideoElement,phase:'stall'|'metadata'|'startup'='stall')=>{
-  if(qualityMode!=='auto'||!supportsCompatibleStream||activeCompatibleStream||video.seeking||video.ended)return
+  const copy=activeCompatibleStream?.copy
+  if(qualityMode!=='auto'||!supportsCompatibleStream||(activeCompatibleStream&&!copy)||video.seeking||video.ended)return
   const startup=phase!=='stall'
   const now=performance.now()
   const {delay,quality}=directRecovery(startup,directStarted,lastWait,now)
@@ -324,9 +410,10 @@
     const elapsed=Math.min(1.6,(performance.now()-directStarted)/1000)
     if(!slowStart(playableAhead(video.buffered,video.currentTime),elapsed,video.duration-video.currentTime))return
    }else if(video.paused||video.readyState>=HTMLMediaElement.HAVE_FUTURE_DATA)return
-   recoveringDirect=true
+   if(copy)copyRejected=true
+   recoveringDirect=!copy
    startCompatibleStream(video.currentTime,true,selectedAudioIndex,quality)
-  },phase==='metadata'?Math.max(0,900-(now-directStarted)):delay)
+  },copy?Math.max(3000,delay):phase==='metadata'?Math.max(0,900-(now-directStarted)):delay)
  }
  const handlePlaybackLoading=(event:Event)=>{
   const video=playerVideo
@@ -338,15 +425,34 @@
   const video=playerVideo
   if(!video||event.currentTarget!==video||video.seeking)return
   if(event.type==='playing'||event.type==='ended')cancelStall()
+  if(event.type==='ended'){
+   stopWatchingTimer()
+   saveProgressNow('ended')
+   return
+  }
+  if(event.type==='playing'&&!video.paused){
+   if(reportedPause)saveProgressNow()
+   startWatchingTimer()
+  }
   if(event.type==='seeked'&&autoplayTimelineSeek){
    autoplayTimelineSeek=false
    if(video.paused&&!video.ended)void video.play().catch(()=>{})
   }
+  if(event.type==='seeked'&&video.paused)saveProgressNow('seeked')
   // A waiting event during a seek is ignored until the new position is known.
   if(event.type==='seeked'&&!video.paused&&video.readyState<HTMLMediaElement.HAVE_FUTURE_DATA)scheduleRecovery(video)
  }
  const failPlayback=(video:HTMLVideoElement)=>{
   if(video!==playerVideo)return
+  if(activeCompatibleStream?.copy){
+   copyRejected=true
+   const {audioIndex,play,start}=activeCompatibleStream
+   // Preserve an explicit return to zero. Only an unopened playlist has
+   // no timeline of its own and still needs the original resume position.
+   const pending=resumeSeekPending||(!video.dataset.playingMs&&video.readyState===0&&!video.seeking)
+   startCompatibleStream(pending?start:video.currentTime,pending?play:!video.paused||!!video.error,audioIndex)
+   return
+  }
   if(recoveringDirect&&activeCompatibleStream&&qualityMode==='auto'){
    changeQuality('original',true)
    notify('Streaming is unavailable. Playing the original file.')
@@ -354,7 +460,15 @@
   }
   if(supportsCompatibleStream&&!activeCompatibleStream&&selectedPlayback.video){
    fallbackRequested=true
-   if(audioInspectionComplete||!playbackPreferences.audio)startCompatibleStream()
+   if(audioInspectionComplete)startCompatibleStream()
+   else if(!playbackPreferences.audio){
+    // A native container error can arrive before the shared probe. Give a
+    // fast probe a chance to avoid transcoding an otherwise usable stream.
+    clearTimeout(directErrorTimer)
+    directErrorTimer=setTimeout(()=>{
+     if(video===playerVideo&&fallbackRequested&&!activeCompatibleStream)startCompatibleStream()
+    },400)
+   }
    return
   }
   playbackError=activeCompatibleStream
@@ -398,18 +512,23 @@
   const track=audioOptions[ordinal]
   playbackPreferences={...playbackPreferences,audio:{index,language:track.language,title:track.title}}
   if(selected)savePlaybackPreferences(selected.hash,playbackPreferences)
-  if(canSelectNativeAudio&&list?.length===audioOptions.length){
+  if(canSelectNativeAudio&&list?.length===audioOptions.length&&!(supportsCompatibleStream&&track.needsCompatibility)){
    for(let i=0;i<list.length;i++)list[i].enabled=i===ordinal
    nativeAudioIndex=index
    return
   }
-  if(supportsCompatibleStream)startCompatibleStream(undefined,!playerVideo||!playerVideo.paused,index)
+  if(supportsCompatibleStream){
+   recoveringDirect=false
+   startCompatibleStream(undefined,!playerVideo||!playerVideo.paused,index)
+  }
  }
  const startCompatibleStream=(position?:number,play=true,audioIndex=selectedAudioIndex,quality=activeCompatibleStream?.quality??720)=>{
   cancelStall()
+  clearTimeout(directErrorTimer)
   const path=selectedPlayback.video?.path
   if(!path)return
   const prior=activeCompatibleStream
+  if(playerVideo?.dataset.playingMs)openedAt=performance.now()
   const nativeDuration=prior?0:playerVideo?.duration??0
   const duration=streamDuration||(Number.isFinite(nativeDuration)?nativeDuration:0)
   const elapsed=moviePosition(playerVideo)
@@ -423,11 +542,15 @@
   autoplayTimelineSeek=false
   fallbackRequested=false
   playbackError=''
+  if(qualityMode==='original')qualityMode='auto'
   const adaptive=qualityMode==='auto'
+  const link=network()
+  const copy=copyMode({source:audioInfo,track:audioOptions.find(t=>t.index===audioIndex)??preferredAudio,
+   auto:adaptive,recovering:recoveringDirect,rejected:copyRejected,decoder:decoder?.usable,link})
   if(adaptive){
-   quality=initialQuality(quality,network()?.downlink,recoveringDirect)
+   quality=initialQuality(link?.saveData?240:decoder?.efficient===false?Math.min(quality,480):quality,link?.downlink,recoveringDirect)
   }
-  compatibleStream={path,attempt:(prior?.attempt??0)+1,start,duration,play,audioIndex,quality,adaptive}
+  compatibleStream={path,attempt:(prior?.attempt??0)+1,start,duration,play,audioIndex,quality,adaptive,copy}
  }
  const changeQuality=(value:string,recover=false)=>{
   const video=playerVideo
@@ -440,6 +563,9 @@
   const play=recover||!video.paused||Boolean(playbackError)||(video.readyState===0&&video.autoplay)
   if(value==='auto'){
    if(activeCompatibleStream)startCompatibleStream(position,play,selectedAudioIndex,activeCompatibleStream.quality)
+   else if(needsExplicitAudioSelection(audioOptions,savedAudio,getNativeAudioTracks(video)?.length,audioInfo?.needsCompatibility)){
+    startCompatibleStream(position,play,savedAudio?.index??preferredAudio?.index)
+   }
    else if(!video.paused&&video.readyState<HTMLMediaElement.HAVE_FUTURE_DATA)scheduleRecovery(video)
    return
   }
@@ -447,6 +573,7 @@
    if(!playbackError&&!activeCompatibleStream?.adaptive&&activeCompatibleStream?.quality===Number(value))return
    startCompatibleStream(position,play,selectedAudioIndex,Number(value))
   }else if(activeCompatibleStream){
+   openedAt=performance.now()
    resumeTarget=position>0?{hash:selected.hash,position}:null
    resumeSeekPending=Boolean(resumeTarget)
    playbackError=''
@@ -454,23 +581,45 @@
    compatibleStream=null
   }
  }
+ const inspectAudio=async(endpoint:string,signal:AbortSignal)=>{
+  try{return await call(endpoint,'GET',undefined,signal)}
+  catch(error){
+   if((error as {status?:number}).status!==503||signal.aborted)throw error
+   await new Promise(resolve=>setTimeout(resolve,500))
+   if(signal.aborted)throw error
+   return call(endpoint,'GET',undefined,signal)
+  }
+ }
  $effect(()=>{
   const endpoint=audioInfoURL
   audioInfo=null
+  decoder=undefined
+  copyRejected=false
   audioInspectionComplete=false
   if(!endpoint)return
   let active=true
   const controller=new AbortController()
   const timeout=setTimeout(()=>controller.abort(),5000)
-  void call(endpoint,'GET',undefined,controller.signal).then(info=>{
+  void inspectAudio(endpoint,controller.signal).then(async info=>{
    if(controller.signal.aborted||audioInfoURL!==endpoint||typeof info?.present!=='boolean')return
+   const profile=await assessDecoder(info)
+   if(controller.signal.aborted||audioInfoURL!==endpoint)return
+   decoder=profile
    audioInfo=info
    const video=playerVideo
    const desiredAudio=savedAudio??preferredAudio
-   const needsAudioSwitch=needsExplicitAudioSelection(audioOptions,savedAudio,getNativeAudioTracks(video)?.length)
+   const needsAudioSwitch=needsExplicitAudioSelection(audioOptions,savedAudio,getNativeAudioTracks(video)?.length,info.needsCompatibility)
    const needsTVStream=tvBrowser&&(selectedIsMKV||info.videoCompatible===false)
-   if((fallbackRequested||info.needsCompatibility||needsAudioSwitch||needsTVStream)&&supportsCompatibleStream&&!activeCompatibleStream){
-    startCompatibleStream(undefined,!video||video.readyState<2||!video.paused,desiredAudio?.index)
+   const cannotDecode=profile?.usable===false&&info.copyVideo&&video?.readyState===0
+   const stream=activeCompatibleStream
+   if(needsAudioSwitch)recoveringDirect=false
+   if(stream){
+    // A slow inspection can finish after a quality change or startup fallback.
+    if(stream.audioIndex===undefined&&savedAudio&&savedAudio.index!==preferredAudio?.index){
+     startCompatibleStream(undefined,!video||video.readyState<2?stream.play:!video.paused,savedAudio.index,stream.quality)
+    }
+   }else if((fallbackRequested||qualityMode==='auto'&&(needsAudioSwitch||needsTVStream||cannotDecode))&&supportsCompatibleStream){
+    startCompatibleStream(undefined,fallbackRequested||!video||video.readyState<2||!video.paused,desiredAudio?.index)
    }else if(video?.autoplay&&video.readyState===0&&!resumeSeekPending&&
      constrainedSource(selectedPlayback.video?.size??0,info.duration,network()?.downlink)){
     scheduleRecovery(video,'metadata')
@@ -485,16 +634,74 @@
  })
  const mountVideo=(node:HTMLVideoElement,stream:{url:string,start:number}|null)=>{
   if(!stream)directStarted=performance.now()
+  const current=activeCompatibleStream
+  const mode=current?.copy??(current?current.adaptive?'adaptive':'fixed':'direct')
+  const unmonitor=monitorPlayback(node,mode,openedAt)
+  let audioStart:number|undefined
+  const resetAudioCheck=()=>{audioStart=undefined}
+  const checkAudio=()=>{
+   if(node!==playerVideo||node.paused||node.seeking||node.ended||node.muted||node.volume===0||
+     qualityMode!=='auto'||!audioInfo?.present||(activeCompatibleStream&&!current?.copy)||playbackError){
+    resetAudioCheck()
+    return
+   }
+   audioStart??=node.currentTime
+   if(node.currentTime-audioStart<2)return
+   if(missingNativeAudio(node as HTMLVideoElement&Parameters<typeof missingNativeAudio>[0])){
+    if(current?.copy)copyRejected=true
+    recoveringDirect=false
+    startCompatibleStream(node.currentTime,true)
+   }
+   node.removeEventListener('timeupdate',checkAudio)
+  }
+  if((!stream||current?.copy)&&supportsCompatibleStream){
+   node.addEventListener('timeupdate',checkAudio)
+   node.addEventListener('seeking',resetAudioCheck)
+  }
   node.addEventListener('pause',cancelStall)
-  const detach=stream?attachHLS(node,{...stream,preferNative:tvBrowser,onFailure:()=>failPlayback(node)}):undefined
-  return {destroy(){node.removeEventListener('pause',cancelStall);detach?.();node.removeAttribute('src');node.load()}}
+  const detach=stream?attachHLS(node,{...stream,copy:Boolean(current?.copy),preferNative:tvBrowser,onFailure:()=>failPlayback(node)}):undefined
+  return {destroy(){
+   clearTimeout(directErrorTimer)
+   unmonitor()
+   node.removeEventListener('timeupdate',checkAudio)
+   node.removeEventListener('seeking',resetAudioCheck)
+   node.removeEventListener('pause',cancelStall)
+   detach?.()
+   node.removeAttribute('src')
+   node.load()
+  }}
  }
+ $effect(()=>{
+  const video=playerVideo
+  if(!detailsOpen||!video)return
+  const update=()=>{
+   const data=video.dataset
+   const dropped=video.getVideoPlaybackQuality?.().droppedVideoFrames
+   if(dropped!==undefined)data.droppedFrames=String(dropped)
+   details=[
+    video.videoHeight?video.videoWidth+' × '+video.videoHeight:'',
+    data.firstFrameMs?'First frame '+data.firstFrameMs+' ms':data.playingMs?'Playing after '+data.playingMs+' ms':'',
+    data.lastSeekMs?'Last seek '+data.lastSeekMs+' ms':'',
+    playableAhead(video.buffered,video.currentTime).toFixed(1)+' s buffered',
+    (data.stalls??0)+' stalls',
+    dropped===undefined?'':dropped+' dropped frames'
+   ].filter(Boolean)
+  }
+  update()
+  const timer=setInterval(update,1000)
+  return ()=>clearInterval(timer)
+ })
  const loadResume=async()=>{
   try{
    const data=await call('session')
+   if(auth!=='ready')return
+   markerSession=typeof data?.sessionId==='string'?data.sessionId:''
+   const local=loadMarkers(markerSession)
+   markers=[...markers,...local.filter(entry=>!playbackMarker(entry.hash))]
    const resume=data?.resume
    if(!resume||typeof resume.hash!=='string'||!resume.hash)return
    if(selected||fileViewer)return
+   if(openedTheater)return
    const movie=movies.find(m=>m.hash===resume.hash)
    if(!movie||movie.status!=='completed')return
    const position=Number(resume.position)
@@ -503,34 +710,67 @@
    openMovie(movie,target)
   }catch{}
  }
+ const sessionRead=createPoll()
+ const updateRead=createPoll()
+ const settingsRead=createPoll()
+ $effect(()=>{
+  if(auth!=='ready'||page!=='settings'){
+   sessionRead.cancel()
+   updateRead.cancel()
+   sessionsLoading=false
+   updateChecking=false
+  }
+  if(auth!=='ready'||page==='home'){
+   settingsRead.cancel()
+   settingsLoading=false
+  }
+ })
  const loadSessions=async(quiet=false)=>{
+  if(page!=='settings'||auth!=='ready'||revokingSession)return
+  const request=sessionRead.begin(quiet)
+  if(!request)return
   if(!quiet)sessionsLoading=true
   try{
-   const data=await call('sessions')
+   const data=await call('sessions','GET',undefined,request.signal)
+   if(!request.current()||request.signal.aborted)return
    sessions=Array.isArray(data?.sessions)?(data.sessions as SessionInfo[]):[]
    sessionsLoaded=true
    sessionsError=''
   }catch(e){
-   sessionsError=(e as Error).message
+   if(request.current())sessionsError=(e as Error).message
   }finally{
-   if(!quiet)sessionsLoading=false
+   if(request.current())sessionsLoading=false
+   request.finish()
   }
  }
  const revokeSession=async(id:string)=>{
   if(!id||revokingSession)return
+  sessionRead.cancel()
+  sessionsLoading=false
   revokingSession=id
   sessionsError=''
   try{
    await call('sessions/'+encodeURIComponent(id),'DELETE')
+   sessions=sessions.filter(session=>session.id!==id)
    notify('That device has been signed out.')
-   await loadSessions(true)
   }catch(e){
    sessionsError=(e as Error).message
+   return
   }finally{
    revokingSession=''
   }
+  await loadSessions(true)
  }
- const openMovie=(movie:Movie,resume?:ResumeState|null)=>{
+ let openedTheater=false
+ const openMovie=(movie:Movie,resume?:ResumeState|null,path?:string)=>{
+   openedAt=performance.now()
+   detailsOpen=false
+   openedTheater=true
+   spotlightHash=''
+   reportedPause=false
+   stopWatchingTimer()
+   const marker=playbackMarker(movie.hash)
+   videoPath=path??marker?.path
    if(!history.state?.cloudflixMovie)history.pushState({cloudflixMovie:movie.hash},'')
    else if(history.state.cloudflixMovie!==movie.hash)history.replaceState({cloudflixMovie:movie.hash},'')
    cancelStall()
@@ -539,7 +779,7 @@
    recoveringDirect=false
    directAutoplay=true
    const focused=document.activeElement
-   playerOpener=focused instanceof HTMLElement&&focused.dataset.movieHash===movie.hash?focused:
+   playerOpener=focused instanceof HTMLElement&&(focused.dataset.movieHash===movie.hash||focused.dataset.feature===movie.hash)?focused:
      Array.from(document.querySelectorAll<HTMLElement>('[data-movie-hash]')).find(control=>control.dataset.movieHash===movie.hash)??null
    playbackError=''
    autoplayTimelineSeek=false
@@ -549,12 +789,17 @@
    playerVideo=null
    playbackPreferences=loadPlaybackPreferences(movie.hash)
    closingTheater=false
-   resumeTarget=resume??null
-   resumeSeekPending=Boolean(resume)
+   resumeTarget=resume===undefined?marker??null:resume
+   resumeSeekPending=Boolean(resumeTarget)
    selected=movie
-   if(movie.status==='completed'){
-     startWatchingTimer()
-   }
+ }
+ const changeVideoFile=(path:string)=>{
+   if(!selected||path===selectedPlayback.video?.path||!videoChoices.some(file=>file.path===path))return
+   const hash=selected.hash
+   markers=markers.filter(entry=>entry.hash!==hash)
+   storeMarkers(markerSession,markers)
+   void postWatching(hash,0)
+   openMovie(selected,null,path)
  }
  $effect(()=>{
   playerDialog?.focus({preventScroll:true})
@@ -569,6 +814,7 @@
    const video=playerVideo
    const movie=selected
    stopWatchingTimer()
+   saveProgressNow('dismiss')
    // Clear the server-side resume point for this browser. The pause event that
    // follows must not re-post the old position, so suppress it for this tick.
    closingTheater=true
@@ -578,6 +824,7 @@
    video?.pause()
    playerVideo=null
    selected=null
+   videoPath=undefined
    captionMenuOpen=false
    audioMenuOpen=false
    playbackPreferences={}
@@ -588,7 +835,11 @@
    resumeSeekPending=false
    const opener=playerOpener
    playerOpener=null
-   void tick().then(()=>{if(!selected&&opener?.isConnected)opener.focus({preventScroll:true})})
+   void tick().then(()=>{
+    if(selected)return
+    const target=opener?.isConnected?opener:document.querySelector<HTMLElement>('.feature-action button')
+    target?.focus({preventScroll:true})
+   })
  }
  const jumpPlayback=(seconds:number)=>{
    const video=playerVideo
@@ -617,7 +868,8 @@
     return
    }
    const back=key==='Escape'||key==='BrowserBack'||key==='GoBack'||key==='Back'||(tvBrowser&&key==='Backspace')
-   if(target instanceof HTMLSelectElement&&!back)return
+   // Native menus own up/down. A TV remote also needs a way to leave the field.
+   if(target instanceof HTMLSelectElement&&!back&&!(tvBrowser&&(key==='ArrowLeft'||key==='ArrowRight')))return
    if(captionMenuOpen||audioMenuOpen){
     if(back){event.preventDefault();captionMenuOpen=false;audioMenuOpen=false}
     return
@@ -717,25 +969,25 @@
      if(document.fullscreenElement===video)await document.exitFullscreen()
      else if(video.requestFullscreen)await video.requestFullscreen()
      else (video as HTMLVideoElement & {webkitEnterFullscreen?:()=>void}).webkitEnterFullscreen?.()
-   }catch{playbackError='Fullscreen is unavailable in this browser.'}
+   }catch{fail('Fullscreen is unavailable in this browser.')}
  }
- let updateCheckGeneration=0
  const loadUpdateInfo=async(quiet=false)=>{
-   if(updateChecking)return
-   if(!quiet)updateCheckGeneration++
-   const generation=updateCheckGeneration
+   if(page!=='settings'||auth!=='ready'||updateChecking||updateBusy)return
+   const request=updateRead.begin(quiet)
+   if(!request)return
    if(!quiet)updateChecking=true
    try{
-     const data=await call(quiet?'updates':'updates?refresh=1')
-     if(generation!==updateCheckGeneration)return
+     const data=await call(quiet?'updates':'updates?refresh=1','GET',undefined,request.signal)
+     if(!request.current()||request.signal.aborted)return
      // Settings polling detects a newly installed version even if SSE is offline.
      if(versionMonitor.observe(data.currentVersion))return
      updateInfo=data as UpdateInfo
      updateError=''
    }catch(e){
-     if(!quiet)updateError=(e as Error).message
+     if(!quiet&&request.current())updateError=(e as Error).message
    }finally{
-     if(!quiet)updateChecking=false
+     if(request.current())updateChecking=false
+     request.finish()
    }
  }
  const startUpdate=async()=>{
@@ -746,25 +998,34 @@
      confirmLabel:'Install update',
    })
    if(ok!==true)return
+   updateRead.cancel()
+   updateChecking=false
    updateBusy=true
    updateError=''
    try{
      await call('updates','POST',{})
      notify('Update requested. Cloudflix will restart automatically.')
-     await loadUpdateInfo(true)
-   }catch(e){updateError=(e as Error).message}
+   }catch(e){updateError=(e as Error).message;return}
    finally{updateBusy=false}
+   await loadUpdateInfo(true)
  }
  const loadSettings=async()=>{
+   if(settingsBusy)return
+   const request=settingsRead.begin(false)
+   if(!request)return
    settingsLoading=true
    try{
-     const result=await call('settings')
+     const result=await call('settings','GET',undefined,request.signal)
+     if(!request.current()||request.signal.aborted)return
      tmdbConfigured=Boolean(result.tmdbConfigured)
      tmdbChecked=true
-   }catch(e){fail((e as Error).message)}
+   }catch(e){if(request.current())fail((e as Error).message)}
    finally{
-     settingsLoading=false
-     if(page==='settings')void loadUpdateInfo(true)
+     if(request.current()){
+      settingsLoading=false
+      if(page==='settings')void loadUpdateInfo(true)
+     }
+     request.finish()
    }
  }
  // Ask the server which files on disk no queued torrent claims. Read-only, so
@@ -803,6 +1064,8 @@
  }
  const saveTMDB=async()=>{
    if(!tmdbToken.trim()){fail('Paste a TMDB API key or Read Access Token first');return}
+   settingsRead.cancel()
+   settingsLoading=false
    settingsBusy=true
    try{
      const result=await call('settings','PUT',{tmdbApiKey:tmdbToken.trim()})
@@ -820,6 +1083,8 @@
      destructive:true,
    })
    if(ok!==true)return
+   settingsRead.cancel()
+   settingsLoading=false
    settingsBusy=true
    try{
      await call('settings','PUT',{tmdbApiKey:''})
@@ -846,7 +1111,6 @@
    if(state.version)version=state.version
    stateLoaded=true
    if(selected){
-     const becameComplete=selected.status!=='completed'
      const current=movies.find(m=>m.hash===selected?.hash)||null
      if(current?.converted && !selected.converted && moviePosition(playerVideo)>0){
        resumeTarget={hash:current.hash,position:moviePosition(playerVideo)}
@@ -854,7 +1118,6 @@
      }
      if(!current){closeMovie();return}
      if(current!==selected)selected=current
-     if(current?.status==='completed'&&becameComplete)startWatchingTimer()
    }
  }
  const connect=()=>{
@@ -936,7 +1199,19 @@
    const cleanupPoll=setInterval(()=>{
      if(page==='downloader'&&auth==='ready'&&!cleanupBusy&&!document.hidden)void scanLeftovers()
    },10000)
-   return ()=>{disconnect();stopWatchingTimer();clearInterval(updaterPoll);clearInterval(fileInspectionPoll);clearInterval(sessionsPoll);clearInterval(cleanupPoll);window.removeEventListener('popstate',handleBack);window.removeEventListener('keydown',handlePlayerKeys)}
+   return ()=>{
+    sessionRead.cancel()
+    updateRead.cancel()
+    settingsRead.cancel()
+    disconnect()
+    stopWatchingTimer()
+    clearInterval(updaterPoll)
+    clearInterval(fileInspectionPoll)
+    clearInterval(sessionsPoll)
+    clearInterval(cleanupPoll)
+    window.removeEventListener('popstate',handleBack)
+    window.removeEventListener('keydown',handlePlayerKeys)
+   }
  })
  const authenticate=async()=>{
    error=''
@@ -957,6 +1232,8 @@
  const signOut=async()=>{
    try{
      await call('auth/logout','POST',{})
+     auth='login'
+     resetMarkers()
      disconnect()
      closeMovie()
      connected=false
@@ -1025,10 +1302,16 @@
    }
  }
  const action=async(m:Movie,verb:'pause'|'resume'|'remove')=>{
-   if(verb==='remove'){
-     // One action, total cleanup: the queue entry and the downloaded files go
-     // together. Leaving orphaned files behind is what forced a separate
-     // cleanup pass, so there is no "keep files" choice to make here.
+   const keep=verb==='remove'&&m.ownershipPending
+   if(keep){
+     const ok=await confirmDialog({
+       title:'Remove '+m.title+' from the queue?',
+       description:'File ownership is still being checked. This removes the queue entry only. Its files stay on the server.',
+       confirmLabel:'Remove from queue',
+       destructive:true,
+     })
+     if(ok!==true)return
+   }else if(verb==='remove'){
      const ok=await confirmDialog({
        title:'Delete '+m.title+'?',
        description:m.status==='rejected'
@@ -1040,10 +1323,11 @@
      if(ok!==true)return
    }
    try{
-     await call('torrents/'+encodeURIComponent(m.hash)+'/'+verb,'POST',verb==='remove'?{deleteFiles:true}:{})
+     const body=verb==='remove'?(keep?{keepFiles:true}:{deleteFiles:true}):{}
+     await call('torrents/'+encodeURIComponent(m.hash)+'/'+verb,'POST',body)
      if(verb==='remove' && selected?.hash===m.hash)closeMovie()
      if(verb==='remove' && fileViewer?.hash===m.hash)closeFileViewer()
-     if(verb==='remove')notify('Torrent and downloaded files deleted')
+     if(verb==='remove')notify(keep?'Removed from queue. Files kept.':m.status==='rejected'?'Removed from queue':'Torrent and downloaded files deleted')
      await refresh()
    }
    catch(e){fail((e as Error).message)}
@@ -1055,18 +1339,23 @@
  <title>{page==='home'?'Home':page==='settings'?'Settings':'Downloader'} · Cloudflix</title>
 </svelte:head>
 
+{#snippet wordmark()}
+ <svg class="cloud-mark" viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 30a8 8 0 0 1-1-16 11 11 0 0 1 22 1 7.6 7.6 0 0 1-1 15H8Zm6-17v13l11-6.5z"/></svg>
+ <strong>Cloudflix</strong>
+{/snippet}
+
 <Tooltip.Provider>
-<Toaster position="bottom-right" mobileOffset={{bottom:'calc(84px + env(safe-area-inset-bottom))',left:14,right:14}} closeButton richColors/>
+<Toaster position="bottom-right" closeButton richColors/>
 {#if auth==='loading'}
  <div class="auth-screen">
-  <div class="auth-wordmark"><span class="auth-logo"><Film size={22}/></span><span>cloud<strong>flix</strong></span></div>
+  <div class="auth-wordmark">{@render wordmark()}</div>
   <Spinner class="size-5 text-muted-foreground"/>
   <span class="muted">Connecting to your server…</span>
  </div>
 {:else if auth==='setup'}
  <div class="auth-screen">
   <div class="auth-card">
-   <div class="brand" style="justify-content:center;margin-bottom:22px"><span class="brand-icon"><Film size={25}/></span><strong>cloud<span>flix</span></strong></div>
+   <div class="auth-wordmark">{@render wordmark()}</div>
    <div class="auth-shield"><Shield size={26}/></div>
    <h1>Set up your PIN</h1>
    <p>Access is configured from the VPS terminal, not in the browser. Run the Cloudflix PIN helper as your server administrator, then reload this page.</p>
@@ -1076,7 +1365,7 @@
 {:else if auth==='login'}
  <div class="auth-screen auth-minimal">
   <form class="auth-card auth-compact" novalidate onsubmit={(e)=>{e.preventDefault();void authenticate()}}>
-   <div class="auth-wordmark"><span class="auth-logo"><Film size={21} strokeWidth={2.2}/></span><span>cloud<strong>flix</strong></span></div>
+   <div class="auth-wordmark">{@render wordmark()}</div>
    <InputOTP.Root
     class="pin-otp{error?' pin-otp-invalid':''}"
     maxlength="6"
@@ -1107,47 +1396,63 @@
  </div>
 {:else}
  <div class="app-shell{selected?' theater-open':''}" data-page={page} inert={!!selected}>
-  <aside class="sidebar">
-   <button class="brand brand-button" onclick={()=>navigate('home')} aria-label="Cloudflix homepage"><span class="brand-icon"><Film size={22}/></span><strong>cloud<span>flix</span></strong></button>
-   <div class="side-label">Menu</div>
-   <nav aria-label="Main navigation">
-    <button class:active={page==='home'} aria-current={page==='home'?'page':undefined} onclick={()=>navigate('home')}><House size={18}/> Home</button>
-    <button class:active={page==='downloader'} aria-current={page==='downloader'?'page':undefined} onclick={()=>navigate('downloader')}><Download size={18}/> Downloader {#if active>0}<span class="nav-count" aria-label={active+' active downloads'}>{active}</span>{/if}</button>
-    <button class:active={page==='settings'} aria-current={page==='settings'?'page':undefined} onclick={()=>navigate('settings')}><Settings size={18}/> Settings</button>
-   </nav>
-   <div class="sidebar-bottom">
-    {#if storage?.known}
-     <div class="sidebar-storage">
-      <div><HardDrive size={14}/><span>Server storage</span></div>
-      <strong>{formatBytes(storage.free)} <span>free</span></strong>
-      <Progress value={storageUsed} aria-label="Server disk usage"/>
-      <small>{formatBytes(storage.total)} total capacity</small>
-     </div>
-    {/if}
-    <div class="server-status" role="status"><span class:online={connected} class="status-dot" aria-hidden="true"></span><span>{connected?'Server connected':'Reconnecting…'}</span></div>
-    <button type="button" onclick={signOut} class="signout"><LogOut size={17} aria-hidden="true"/> Sign out</button>
-   </div>
-  </aside>
   <main class="main">
    <header class="topbar">
-    <div class="mobile-brand brand"><span class="brand-icon"><Film size={17}/></span><strong>cloud<span>flix</span></strong></div>
-    {#if page==='home'}
+    <button class="brand-button" onclick={()=>navigate('home')} aria-label="Cloudflix homepage">{@render wordmark()}</button>
+    <nav aria-label="Main navigation">
+     <button aria-current={page==='home'?'page':undefined} onclick={()=>navigate('home')}>Library</button>
+     <button aria-current={page==='downloader'?'page':undefined} onclick={()=>navigate('downloader')}>Downloader {#if active>0}<span class="nav-count" aria-label={active+' active downloads'}>{active}</span>{/if}</button>
+     <button aria-current={page==='settings'?'page':undefined} onclick={()=>navigate('settings')}>Settings</button>
+    </nav>
+    <div class="nav-tools">
+     {#if page!=='home'||!connected}
+      <div class="topbar-status" role="status"><span class:online={connected} class="status-dot" aria-hidden="true"></span><span>{connected?'Connected':'Reconnecting'}</span></div>
+     {/if}
+     <button class="search-toggle" bind:this={searchToggle} onclick={toggleSearch} aria-label="Search movies" aria-expanded={page==='home'&&searchOpen}><Search size={18}/></button>
+     <button class="add-magnet" onclick={addMagnet} aria-label="Add magnet"><Plus size={18}/><span>Add magnet</span></button>
+    </div>
+    {#if page==='home'&&searchOpen}
      <label class="nav-movie-search">
       <Search size={16} aria-hidden="true"/>
-      <input value={search} oninput={(event)=>searchLibrary(event.currentTarget.value)} enterkeyhint="search" placeholder="Search movies" aria-label="Search downloaded movies"/>
-      {#if search.trim()}
-       <button type="button" aria-label="Clear search" onclick={()=>searchLibrary('')}><X size={15} aria-hidden="true"/></button>
-      {/if}
+      <input bind:this={searchInput} value={search} oninput={(event)=>searchLibrary(event.currentTarget.value)} onkeydown={event=>{if(event.key==='Escape')void toggleSearch()}} enterkeyhint="search" placeholder="Search movies" aria-label="Search downloaded movies"/>
+      <button type="button" aria-label="Close search" onclick={toggleSearch}><X size={17} aria-hidden="true"/></button>
      </label>
-    {:else}
-     <span class="nav-page-caption">{page==='settings'?'Settings':'Downloader'}</span>
-     <div class="topbar-status" role="status"><span class:online={connected} class="status-dot" aria-hidden="true"></span><span>{connected?'Connected':'Reconnecting'}</span></div>
     {/if}
    </header>
    {#if page==='home'}
     <section class="movie-library" aria-label="Downloaded movies">
-     <!-- Screen-reader heading: the visible page is the poster grid only. -->
      <h1 class="sr-only">Your movie library</h1>
+     {#if featured&&!searchOpen&&libraryView.page===1}
+      <section class="spotlight" aria-label="Featured movie">
+       {#key featured.hash}
+        <div class="feature-art" data-scene={coverScene(featured)} aria-hidden="true">
+         {#if featured.backdrop||featured.poster}
+          <img src={featured.backdrop?backdrop(featured.backdrop):poster(featured.poster)} alt="" fetchpriority="high" onerror={event=>event.currentTarget.setAttribute('hidden','')}/>
+         {/if}
+        </div>
+        <div class="feature-copy">
+         <span class="feature-label">{featureMarker?'Continue watching':'Featured movie'}</span>
+         <h2>{featured.title}</h2>
+         <div class="feature-meta">
+          {#if featured.rating>0}<strong><Star size={15} fill="currentColor"/>{featured.rating.toFixed(1)}</strong>{/if}
+          {#if featured.year}<span>{featured.year}</span>{/if}
+          {#if featured.genre}<span>{featured.genre}</span>{/if}
+          {#if featureMarker?.duration}<span>{formatPosition(featureMarker.duration)}</span>{/if}
+         </div>
+         {#if overview}<p>{overview}</p>{/if}
+         <div class="feature-action">
+          <button onclick={watchFeature} data-feature={featured.hash} aria-label={(featureMarker?'Resume ':'Watch ')+featured.title}><Play size={17} fill="currentColor"/>{featureMarker?'Resume':'Watch now'}</button>
+          {#if featureMarker}
+           {#if featureMarker.duration>0}
+            <Progress value={Math.min(100,100*featureMarker.position/featureMarker.duration)} aria-label="Watch progress"/>
+           {/if}
+           <span>{formatPosition(featureMarker.position)}</span>
+          {/if}
+         </div>
+        </div>
+       {/key}
+      </section>
+     {/if}
      {#if !stateLoaded}
       <div class="movie-library-grid" aria-hidden="true">
        {#each Array(10) as _, i (i)}
@@ -1159,15 +1464,25 @@
        {/each}
       </div>
      {:else if libraryView.movies.length}
+      <div class="shelf-header">
+       <h2>{search.trim()?'Search results':libraryView.page>1?'Movie library':'Recently added'}</h2>
+       {#if !searchOpen&&libraryView.page===1&&features.length>1}
+        <div class="feature-controls">
+         <button aria-label="Previous featured movie" onclick={()=>rotateFeature(-1)}><ChevronLeft size={18}/></button>
+         <button aria-label="Next featured movie" onclick={()=>rotateFeature(1)}><ChevronRight size={18}/></button>
+        </div>
+       {/if}
+      </div>
       <div class="movie-library-grid">
        {#each libraryView.movies as movie (movie.hash)}
+        {@const marker=playbackMarker(movie.hash)}
         <button type="button" class="movie-library-card" data-movie-hash={movie.hash} title={'Play '+movie.title} onclick={()=>openMovie(movie)}>
-         <div class="movie-library-poster">
-          {#if movie.poster}
-           <img src={poster(movie.poster)} alt={'Poster for '+movie.title} loading="lazy"/>
-          {:else}
-           <div class="movie-library-placeholder"><Film size={30} strokeWidth={1.5}/></div>
+         <div class="movie-library-poster" data-scene={coverScene(movie)}>
+          {#if movie.backdrop||movie.poster}
+           <img src={movie.backdrop?'https://image.tmdb.org/t/p/w780'+movie.backdrop:poster(movie.poster)} alt="" loading="lazy" onerror={event=>event.currentTarget.setAttribute('hidden','')}/>
           {/if}
+          {#if movie.backdrop||!movie.poster}<span class="cover-type" aria-hidden="true">{movie.title}</span>{/if}
+          {#if marker&&marker.duration>0}<span class="cover-progress" style:width={Math.min(100,marker.position*100/marker.duration)+'%'}></span>{/if}
           <span class="movie-library-play" aria-hidden="true"><Play size={20} fill="currentColor"/></span>
          </div>
          <h3>{movie.title}</h3>
@@ -1229,9 +1544,8 @@
    {:else if page==='settings'}
     <div class="dashboard-content settings-page">
      <div class="page-title">
-      <span class="eyebrow">Make it yours</span>
       <h1>Settings</h1>
-      <p>A few essentials for your personal movie server.</p>
+      <Button variant="outline" onclick={signOut}><LogOut size={16}/> Sign out</Button>
      </div>
      <Card.Root class="settings-panel">
       <div class="settings-panel-header">
@@ -1513,10 +1827,10 @@
            <Tooltip.Root>
             <Tooltip.Trigger>
              {#snippet child({ props })}
-              <button {...props} class="danger queue-icon-button" title={'Delete '+m.title+' and its files'} aria-label={'Delete '+m.title} onclick={()=>action(m,'remove')}><Trash2 size={16}/></button>
+              <button {...props} class="danger queue-icon-button" title={m.ownershipPending?'Remove from queue and keep files':'Delete '+m.title+' and its files'} aria-label={(m.ownershipPending?'Remove from queue ':'Delete ')+m.title} onclick={()=>action(m,'remove')}><Trash2 size={16}/></button>
              {/snippet}
             </Tooltip.Trigger>
-            <Tooltip.Content>Delete torrent and files</Tooltip.Content>
+            <Tooltip.Content>{m.ownershipPending?'Remove from queue and keep files':'Delete torrent and files'}</Tooltip.Content>
            </Tooltip.Root>
           </div>
          </article>
@@ -1539,12 +1853,6 @@
    {/if}
    <footer class="footer"><span>© Cloudflix · Made with ❤️ by Kobz</span><span>Movie data from <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer">TMDB</a>; not endorsed or certified by TMDB.</span></footer>
   </main>
-  <nav class="mobile-nav" aria-label="Mobile navigation">
-   <button type="button" class:active={page==='home'} aria-current={page==='home'?'page':undefined} onclick={()=>navigate('home')}><House size={19} aria-hidden="true"/> Home</button>
-   <button type="button" class:active={page==='downloader'} aria-current={page==='downloader'?'page':undefined} onclick={()=>navigate('downloader')}><Download size={19} aria-hidden="true"/> Downloader {#if active>0}<span class="mobile-download-count" aria-label={active+' active downloads'}>{active}</span>{/if}</button>
-   <button type="button" class:active={page==='settings'} aria-current={page==='settings'?'page':undefined} onclick={()=>navigate('settings')}><Settings size={19} aria-hidden="true"/> Settings</button>
-   <button type="button" onclick={signOut}><LogOut size={19} aria-hidden="true"/> Log out</button>
-  </nav>
  </div>
  {#if fileViewer}
   <Dialog.Root open={Boolean(fileViewer)} onOpenChange={(open)=>{if(!open)closeFileViewer()}}>
@@ -1671,7 +1979,7 @@
      <div class="cinema-player-toolbar">
       <div class="cinema-player-hint">
        {#if activeCompatibleStream}
-        <span>{activeCompatibleStream.adaptive?'Adaptive stream':activeCompatibleStream.quality+'p stream'}</span>
+        <span>{activeCompatibleStream.copy==='audio'?'Converted audio':activeCompatibleStream.copy==='remux'?'Original video and audio':activeCompatibleStream.adaptive?'Adaptive stream':activeCompatibleStream.quality+'p stream'}</span>
        {:else}
         <span>{formatBytes(selectedPlayback.video.size)}</span>
        {/if}
@@ -1680,8 +1988,19 @@
         <span class="player-toolbar-sep" aria-hidden="true">·</span>
         <span>{playbackTracks.length} {playbackTracks.length===1?'subtitle':'subtitles'} available</span>
        {/if}
+       <button class="engine-toggle" aria-expanded={detailsOpen} onclick={()=>detailsOpen=!detailsOpen}>Playback details</button>
+       {#if detailsOpen}
+        <span class="engine-stats">{details.join(' · ')}</span>
+       {/if}
       </div>
       <div class="cinema-player-actions">
+       {#if videoChoices.length>1}
+        <select class="cinema-quality cinema-file" aria-label="Video file" value={selectedPlayback.video.path} onchange={event=>changeVideoFile(event.currentTarget.value)}>
+         {#each videoChoices as file (file.path)}
+          <option value={file.path}>{file.path} · {formatBytes(file.size)}</option>
+         {/each}
+        </select>
+       {/if}
        {#if supportsCompatibleStream}
         <select class="cinema-quality" aria-label="Video quality" value={qualityMode} onchange={(event)=>changeQuality(event.currentTarget.value)}>
          <option value="auto">Auto quality</option>
@@ -1692,6 +2011,8 @@
          <option value="240">240p · Data saver</option>
         </select>
        {/if}
+       {#if playbackTracks.length||audioOptions.length>1}
+       {#await import('$lib/components/ui/select/index.js') then Select}
        {#if playbackTracks.length}
         <Select.Root
          type="single"
@@ -1728,8 +2049,10 @@
          </Select.Content>
         </Select.Root>
        {/if}
-       {#if supportsCompatibleStream&&(!activeCompatibleStream||playbackError)&&(audioInfo?.present!==false||playbackError)}
-        <Button variant="outline" size="sm" class="cinema-stream-button" onclick={()=>startCompatibleStream()}>{activeCompatibleStream?'Retry stream':playbackError?'Play compatible stream':'Fix audio'}</Button>
+       {/await}
+       {/if}
+       {#if supportsCompatibleStream&&playbackError}
+        <Button variant="outline" size="sm" class="cinema-stream-button" onclick={()=>startCompatibleStream()}>{activeCompatibleStream?'Retry stream':'Play compatible stream'}</Button>
        {/if}
        <Tooltip.Root>
         <Tooltip.Trigger>

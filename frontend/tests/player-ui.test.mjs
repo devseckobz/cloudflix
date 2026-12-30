@@ -91,6 +91,11 @@ test('MKV playback offers direct playback and streaming without a conversion act
  assert.match(footer,/\{#each playbackTracks as sub,i \(sub\.path\)\}/)
 })
 
+test('theater handles audio automatically and only offers stream retry after an error',()=>{
+ assert.doesNotMatch(footer,/Fix audio/i)
+ assert.match(footer,/\{#if supportsCompatibleStream&&playbackError\}\s*<Button[^>]*cinema-stream-button/)
+})
+
 test('the player leaves buffering indicators to native controls and retains stall recovery',()=>{
  assert.match(footer,/onseeking=\{handlePlaybackLoading\}/)
  assert.match(footer,/onwaiting=\{handlePlaybackLoading\}/)

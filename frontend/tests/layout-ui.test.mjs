@@ -14,7 +14,7 @@ test('scrollbar is slim and dark with hover contrast',()=>{
  assert.match(theme,/::-webkit-scrollbar-track\s*\{\s*background:\s*var\(--background\)/)
 })
 
-test('nav carries movie search, while Home is posters only',()=>{
+test('the Premiere header keeps search alongside library navigation',()=>{
  const topbar=component.slice(component.indexOf('<header class="topbar">'),component.indexOf('</header>',component.indexOf('<header class="topbar">'))+9)
  assert.match(topbar,/class="nav-movie-search"/)
  assert.doesNotMatch(topbar,/class="avatar"/)
@@ -23,10 +23,11 @@ test('nav carries movie search, while Home is posters only',()=>{
  assert.match(home,/class="movie-library-grid"/)
 })
 
-test('Home keeps a screen-reader heading without adding visible page chrome',()=>{
+test('the featured movie has a heading and the library stays labelled',()=>{
  assert.match(home,/<h1 class="sr-only">Your movie library<\/h1>/)
  assert.doesNotMatch(home,/<h1>Movies<\/h1>/)
- assert.doesNotMatch(home,/class="hero"/)
+ assert.match(home,/class="spotlight" aria-label="Featured movie"/)
+ assert.match(home,/<h2>\{featured.title\}<\/h2>/)
  assert.doesNotMatch(home,/stat-grid/)
 })
 
@@ -34,10 +35,10 @@ test('dark theme tokens drive the palette instead of hard-coded hex values',()=>
  assert.match(theme,/@custom-variant dark/)
  assert.match(theme,/--background:\s*oklch\(/)
  assert.match(theme,/--primary:\s*oklch\(/)
- assert.match(theme,/--sidebar:\s*oklch\(/)
+ assert.match(theme,/--ring:\s*var\(--primary\)/)
  assert.match(theme,/@theme inline/)
  assert.match(theme,/--color-primary:\s*var\(--primary\)/)
- assert.match(theme,/--color-sidebar:\s*var\(--sidebar\)/)
+ assert.doesNotMatch(component,/class="sidebar"/)
  // No literal brand palette should leak into the application layer.
  assert.doesNotMatch(theme,/color-scheme:\s*light/)
 })

@@ -5,12 +5,15 @@
  * @param {string} search
  * @param {number} requestedPage
  * @param {number} [pageSize]
+ * @param {'title'|'recent'} [order]
  */
-export function selectLibraryPage(movies,search,requestedPage,pageSize=10){
+export function selectLibraryPage(movies,search,requestedPage,pageSize=10,order='title'){
  const query=search.trim().toLocaleLowerCase()
  const filtered=movies.filter(m=>m.status==='completed')
   .filter(m=>!query || m.title.toLocaleLowerCase().includes(query) || m.year.toLocaleLowerCase().includes(query))
-  .sort((a,b)=>a.title.localeCompare(b.title,undefined,{sensitivity:'base'})||a.year.localeCompare(b.year)||a.hash.localeCompare(b.hash))
+ // The server returns queue order, oldest first.
+ if(order==='recent')filtered.reverse()
+ else filtered.sort((a,b)=>a.title.localeCompare(b.title,undefined,{sensitivity:'base'})||a.year.localeCompare(b.year)||a.hash.localeCompare(b.hash))
  const total=filtered.length
  const size=Number.isSafeInteger(pageSize) && pageSize>0?pageSize:10
  const totalPages=Math.max(1,Math.ceil(total/size))
@@ -30,7 +33,7 @@ export function countDownloading(movies){
  return movies.filter(m=>m.status==='downloading').length
 }
 
-/** @param {{hash:string,status:string,progress:number,completed:number,title:string,year:string,genre:string,poster:string,backdrop:string,rating:number,size:number,error?:string,converted?:boolean,files?:unknown[]}[]} movies */
+/** @param {{hash:string,status:string,progress:number,completed:number,title:string,year:string,genre:string,poster:string,backdrop:string,rating:number,size:number,error?:string,hasOverview?:boolean,ownershipPending?:boolean,converted?:boolean,files?:unknown[]}[]} movies */
 export function movieSignature(movies){
- return JSON.stringify(movies.map(m=>[m.hash,m.status,m.progress,m.completed,m.title,m.year,m.genre,m.poster,m.backdrop,m.rating,m.size,m.error||'',Boolean(m.converted),m.files]))
+ return JSON.stringify(movies.map(m=>[m.hash,m.status,m.progress,m.completed,m.title,m.year,m.genre,m.poster,m.backdrop,m.rating,m.size,m.hasOverview,m.ownershipPending,m.error||'',Boolean(m.converted),m.files]))
 }

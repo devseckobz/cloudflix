@@ -7,7 +7,7 @@ const styles=readFileSync(new URL('../src/app.css',import.meta.url),'utf8')
 const theme=readFileSync(new URL('../src/theme.css',import.meta.url),'utf8')
 const home=component.slice(component.indexOf('<section class="movie-library"'),component.indexOf("{:else if page==='settings'}"))
 
-test('movie cards show separate red year and warm-yellow genre badges',()=>{
+test('movie cards expose year and genre separately using theme tokens',()=>{
  assert.match(component,/genre:string/)
  assert.match(home,/class="movie-library-tags"/)
  assert.match(home,/class="movie-year-badge"/)
@@ -16,7 +16,7 @@ test('movie cards show separate red year and warm-yellow genre badges',()=>{
  assert.match(home,/\{#if movie\.genre\}/)
  assert.match(home,/\{movie\.genre\}/)
  // The two badge colours are semantic tokens, not literal hex values.
- assert.match(theme,/--year:\s*oklch\(/)
+ assert.match(theme,/--year:\s*var\(--primary\)/)
  assert.match(theme,/--genre:\s*oklch\(/)
  assert.match(styles,/\.movie-year-badge\s*\{[^}]*color:\s*var\(--year\)/)
  assert.match(styles,/\.movie-genre-badge\s*\{[^}]*color:\s*var\(--genre\)/)

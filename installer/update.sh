@@ -63,8 +63,7 @@ print_access_url(){
 [[ "$(uname -s)" == "Linux" ]] || die "Linux is required."
 case "$(uname -m)" in
  x86_64|amd64) ARCH=amd64;;
- aarch64|arm64) ARCH=arm64;;
- *) die "Unsupported architecture. Only linux/amd64 and linux/arm64 are available.";;
+ *) die "Cloudflix releases require a Linux amd64 (x86_64) server. Your installation is unchanged.";;
 esac
 [[ "$VERSION" == "latest" || "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][a-zA-Z0-9.]+)?$ ]] || die "Invalid version."
 for command_name in ss sha256sum tar systemctl runuser flock;do

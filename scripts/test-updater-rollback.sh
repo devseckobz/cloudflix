@@ -140,13 +140,12 @@ case "$2" in
  *) exit 99;;
 esac
 MOCK
+cat > "$work/mock/uname" <<'MOCK'
+#!/bin/bash
+if [[ "$1" == -m ]];then echo "${FIXTURE_ARCH:-x86_64}";else /usr/bin/uname "$@";fi
+MOCK
 chmod +x "$work/mock/"* "$work/release/cloudflix"
-case "$(uname -m)" in
- x86_64|amd64) arch=amd64;;
- aarch64|arm64) arch=arm64;;
- *) echo 'Unsupported fixture architecture' >&2; exit 1;;
-esac
-asset="cloudflix-linux-$arch.tar.gz"
+asset="cloudflix-linux-amd64.tar.gz"
 (cd "$work/release" && tar -czf "$asset" cloudflix && sha256sum "$asset" > "$asset.sha256")
 
 fixture(){
@@ -204,6 +203,12 @@ assert_restored(){
  [[ ! -e "$FIXTURE/bin/cloudflix.new" ]]
  [[ "$(sqlite3 "$FIXTURE/data/cloudflix.db" 'SELECT password_hash FROM users; SELECT id FROM sessions; SELECT value FROM settings;')" == $'legacy-wal-password\nlegacy-wal-session\nsaved' ]]
 }
+
+fixture unsupported-architecture
+if FIXTURE_ARCH=aarch64 run_update unsupported-architecture;then exit 1;fi
+grep -Fq 'require a Linux amd64' "$FIXTURE/output"
+assert_restored
+echo 'PASS: unsupported architecture leaves the installation unchanged'
 
 # A valid checksum for another file cannot certify the candidate archive.
 fixture wrong-checksum

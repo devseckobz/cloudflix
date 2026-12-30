@@ -17,7 +17,9 @@ test('theater saves watch progress against the frozen session contract',()=>{
  // Throttled by a timer, plus an immediate save on pause.
  assert.match(component,/watchingTimer=setInterval\(saveProgressNow,5000\)/)
  assert.match(theater,/onpause=\{handlePause\}/)
- assert.match(component,/const handlePause=\(\)=>\{if\(!closingTheater\)saveProgressNow\(\)\}/)
+ assert.match(component,/const handlePause=\(event:Event\)=>\{[\s\S]*?event\.currentTarget!==playerVideo[\s\S]*?stopWatchingTimer\(\)\s+saveProgressNow\('pause'\)/)
+ assert.match(component,/if\(event\.type==='ended'\)\{\s+stopWatchingTimer\(\)\s+saveProgressNow\('ended'\)/)
+ assert.match(component,/if\(event\.type==='playing'&&!video\.paused\)\{\s+if\(reportedPause\)saveProgressNow\(\)\s+startWatchingTimer\(\)/)
  // Closing the theater clears the server-side resume point with position 0.
  assert.match(component,/void postWatching\(movie\.hash,0\)/)
 })
@@ -73,7 +75,7 @@ test('Settings lists active sessions with IP, browser, dates, status and movie p
 
 test('sessions refresh on open, poll every 10s only on Settings, and can be revoked',()=>{
  assert.match(component,/const loadSessions=async\(quiet=false\)/)
- assert.match(component,/await call\('sessions'\)/)
+ assert.match(component,/await call\('sessions','GET',undefined,request\.signal\)/)
  assert.match(component,/const revokeSession=async\(id:string\)/)
  assert.match(component,/await call\('sessions\/'\+encodeURIComponent\(id\),'DELETE'\)/)
  assert.match(component,/const sessionsPoll=setInterval\(\(\)=>\{\n     if\(page==='settings'&&auth==='ready'\)void loadSessions\(true\)\n   \},10000\)/)

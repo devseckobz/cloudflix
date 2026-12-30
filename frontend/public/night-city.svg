@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600">
+ <defs>
+  <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#490f38"/><stop offset="1" stop-color="#ff5336"/></linearGradient>
+  <pattern id="city" width="213" height="380" patternUnits="userSpaceOnUse">
+   <path fill="#30132c" d="M0 380V230h25v-95h19V79h4v56h19v173h21V187h37v50h14v24h21v-96h24v28h25v57h5v130Z"/>
+   <path stroke="#ff9761" stroke-width="5" stroke-dasharray="8 20 4 9 3 16" d="M8 248v125M35 146v213m23-23V178m42 46v110m14-20V199m59 96V179m8 77v84m7-6V200"/>
+  </pattern>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h1200v375H0z"/>
+ <circle cx="840" cy="230" r="149" fill="#ffac55"/>
+ <path fill="url(#city)" d="M0 0h1200v380H0z" opacity=".63" transform="translate(72 -40)"/>
+ <path fill="url(#city)" d="M0 0h1200v380H0z"/>
+ <path fill="#190e25" d="M0 314l559-77 144 79 136 48 149-62 212-72v370H0z"/>
+ <g fill="#ff584c"><path d="M837 363L0 539v61h53zm4 1 359 122v70zM838 364L270 600h190zM845 362l275 238h80v-48Z"/></g>
+ <path fill="#ffd596" d="M836 365L583 600h44zm8 0 151 235h34z"/>
+</svg>

@@ -9,11 +9,11 @@ const backend=readFileSync(new URL('../../cmd/cloudflix/main.go',import.meta.url
 const dialog=source.slice(source.indexOf('{#if fileViewer}'),source.indexOf('{#if selected}',source.indexOf('{#if fileViewer}')))
 const downloader=source.slice(source.indexOf('<div class="dashboard-content download-page">'),source.indexOf('   {/if}\n   <footer'))
 
-test('browser favicon matches branded Cloudflix film icon',()=>{
- assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="\/favicon\.svg\?v=1">/)
- assert.match(favicon, /<svg[^>]*viewBox="0 0 64 64"/)
- assert.match(favicon, /fill="url\(#cloudflix-red\)"/)
- assert.match(favicon, /stroke="#ffffff"/)
+test('browser favicon matches the Premiere cloud and play mark',()=>{
+ assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="\/favicon\.svg\?v=2">/)
+ assert.match(favicon, /<svg[^>]*viewBox="0 0 36 36"/)
+ assert.match(favicon, /fill="#ffb56e"/)
+ assert.ok(source.includes(favicon.match(/<path .*? d="[^"]+"/)[0].split(' d=')[1]))
 })
 
 test('file inspection is available for all download statuses including rejected torrents',()=>{

@@ -1,6 +1,6 @@
 const audioLanguageNames=typeof Intl.DisplayNames==='function'?new Intl.DisplayNames(['en'],{type:'language',fallback:'none'}):null
 
-/** @param {{index:number,language?:string,title?:string,channels?:number,channelLayout?:string,default:boolean}[]} tracks */
+/** @param {{index:number,language?:string,title?:string,channels?:number,channelLayout?:string,default:boolean,needsCompatibility?:boolean,codec?:string,copyAudio?:boolean}[]} tracks */
 export function audioTrackOptions(tracks){
  const names=new Map()
  const options=tracks.map((track,i)=>{
@@ -75,19 +75,21 @@ function detectSubtitleLanguage(name){
 }
 
 /**
- * Prefer a browser-native MP4, otherwise choose the largest MKV. Prefer subtitles matching its
- * basename; accept language-suffixed companions like film.en.srt.
+ * Rank full features before sample clips. Prefer a native MP4 within each group.
+ * Match subtitles to the selected file, including language-suffixed companions.
  * @param {{path:string,size:number,completed?:number}[]} files
+ * @param {string} [requestedPath]
  */
-export function findPlayback(files){
+export function findPlayback(files,requestedPath){
+ const preview=/(?:^|[^a-z0-9])(?:samples?|trailers?|preview)(?:$|[^a-z0-9])/i
  const videos=files.filter(f=>/\.(mp4|mkv)$/i.test(f.path)&&f.size>0)
    .sort((a,b)=>{
-     // When both containers exist, MP4 plays natively without FFmpeg conversion.
+     const sample=Number(preview.test(a.path))-Number(preview.test(b.path))
      const aNative=/\.mp4$/i.test(a.path),bNative=/\.mp4$/i.test(b.path)
-     return Number(bNative)-Number(aNative)||b.size-a.size||a.path.localeCompare(b.path)
+     return sample||Number(bNative)-Number(aNative)||b.size-a.size||a.path.localeCompare(b.path)
    })
- const video=videos[0]??null
- if(!video)return {video:null,subtitles:[]}
+ const video=videos.find(file=>file.path===requestedPath)??videos[0]??null
+ if(!video)return {video,subtitles:[],videos}
  const base=video.path.replace(/\.(mp4|mkv)$/i,'')
  const videoFile=base.split('/').pop()||base
  const videoDir=base.slice(0,base.length-videoFile.length)
@@ -121,7 +123,7 @@ export function findPlayback(files){
    // English subtitles behind a higher-ranked French one.
    .sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path))
    .filter((sub,i,all)=>all.findIndex(s=>s.language===sub.language&&s.score===sub.score)===i)
- return {video,subtitles}
+ return {video,subtitles,videos}
 }
 
 /** @param {string} hash @param {string} path */

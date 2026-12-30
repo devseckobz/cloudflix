@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600">
+ <defs>
+  <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#0a335b"/><stop offset="1" stop-color="#77daee"/></linearGradient>
+  <linearGradient id="water" x2="0" y2="1"><stop stop-color="#479fb1"/><stop offset="1" stop-color="#091e38"/></linearGradient>
+  <pattern id="ripples" width="260" height="63" patternUnits="userSpaceOnUse">
+   <path fill="none" stroke="#ffe7bc" stroke-width="2" opacity=".42" d="M0 12h57m123 3h66m-12 27h25M103 6h21M73 36h68m43 9h24M28 58h55m40-4h50M5 27h22"/>
+  </pattern>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h1200v350H0z"/>
+ <circle fill="#ffdfa5" cx="850" cy="216" r="93"/>
+ <path fill="#225075" d="M0 173l252 19 164 96 124-72 158 85 145-26 84-23 59 12 53-48 161-63v185H0Z"/>
+ <path fill="#103450" d="M0 195l429 119 123-62 162 28 100 44 188-51 198-76v143H0Z"/>
+ <path fill="url(#water)" d="M0 323h1200v277H0z"/>
+ <path fill="url(#ripples)" d="M0 323h1200v277H0z"/>
+ <path fill="#0c2640" d="M773 344h150l-30 18h-88zM845 160v173h-72Z"/>
+ <path fill="#fff1c6" d="M854 202v131h60Z"/>
+</svg>

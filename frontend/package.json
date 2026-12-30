@@ -11,6 +11,8 @@
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "^6.0.2",
+    "@fontsource/barlow-condensed": "^6.0.2",
     "@lucide/svelte": "^1.69.0",
     "bits-ui": "^2.20.6",
     "clsx": "^2.1.1",

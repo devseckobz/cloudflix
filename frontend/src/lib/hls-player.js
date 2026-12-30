@@ -1,3 +1,5 @@
+import {bufferPolicy} from './engine.js'
+
 const mime='application/vnd.apple.mpegurl'
 
 /** @param {HTMLVideoElement} video */
@@ -52,13 +54,35 @@ export function slowStart(ahead,elapsed,remaining){
  return remaining>4&&elapsed>=1.5&&ahead<elapsed*0.65
 }
 
-/** @param {HTMLVideoElement} video @param {{url:string,start:number,preferNative:boolean,onFailure:()=>void}} options */
-export function attachHLS(video,{url,start,preferNative,onFailure}){
+/** @param {HTMLVideoElement} video @param {{url:string,start:number,preferNative:boolean,onFailure:()=>void,copy?:boolean}} options */
+export function attachHLS(video,{url,start,preferNative,onFailure,copy=false}){
  let destroyed=false
+ let failed=false
+ const fail=()=>{
+  if(!destroyed&&!failed){
+   failed=true
+   onFailure()
+  }
+ }
+ // Give native HLS and hls.js a common deadline for the optional index.
+ // Falling back to a regular playlist must not retry an expensive scan.
+ const timer=copy?setTimeout(()=>{if(video.readyState===0)fail()},5500):undefined
  let triedNative=false
  let triedMSE=false
  /** @type {import('hls.js').default|undefined} */
  let player
+ const device=globalThis.navigator
+ const link=device?.connection
+ let waits=0
+ const policy=()=>bufferPolicy({link,memory:device?.deviceMemory,tv:preferNative,waits})
+ const refresh=()=>{if(player)Object.assign(player.config,policy())}
+ const waiting=()=>{
+  if(video.paused||video.seeking||!video.currentTime)return
+  if(++waits===2)refresh()
+ }
+ const pause=()=>{if(video.paused&&!video.seeking)player?.pauseBuffering()}
+ const loaded=()=>{if(!video.autoplay)pause()}
+ const resume=()=>player?.resumeBuffering()
  const native=hasNativeHLS(video)
  const useNative=()=>{
   triedNative=true
@@ -76,26 +100,46 @@ export function attachHLS(video,{url,start,preferNative,onFailure}){
  const useMSE=()=>{
   triedMSE=true
   void import('hls.js/light').then(({default:Hls})=>{
-   if(destroyed)return
+   if(destroyed||failed)return
    if(Hls.isSupported()){
     // Bound speculative downloads even at low bitrates where hls.js's
     // default byte budget can cover many minutes of on-demand encoding.
-    player=new Hls({startPosition:start,maxBufferLength:20,maxMaxBufferLength:40,backBufferLength:30,enableWorker:false})
-    player.on(Hls.Events.ERROR,(_event,data)=>{if(data.fatal&&!destroyed)onFailure()})
+    const manifestLoadPolicy={default:{maxTimeToFirstByteMs:4500,maxLoadTimeMs:5000,timeoutRetry:null,errorRetry:null}}
+    player=new Hls({startPosition:start,...policy(),...(copy?{manifestLoadPolicy}:{}),enableWorker:false})
+    player.on(Hls.Events.ERROR,(_event,data)=>{if(data.fatal)fail()})
+    link?.addEventListener?.('change',refresh)
+    video.addEventListener('waiting',waiting)
+    video.addEventListener('loadeddata',loaded)
+    video.addEventListener('pause',pause)
+    video.addEventListener('seeked',pause)
+    video.addEventListener('play',resume)
+    video.addEventListener('seeking',resume)
     player.loadSource(url)
     player.attachMedia(video)
    }else if(native&&!triedNative)useNative()
-   else onFailure()
+   else fail()
   }).catch(()=>{
    if(destroyed)return
    player?.destroy()
    player=undefined
    if(native&&!triedNative)useNative()
-   else onFailure()
+   else fail()
   })
  }
  // Native-only browsers can start without fetching the JS demuxer.
  if(native&&(preferNative||!hasMSE()))useNative()
  else useMSE()
- return ()=>{destroyed=true;video.removeEventListener('error',nativeFailed,true);player?.destroy()}
+ return ()=>{
+  destroyed=true
+  clearTimeout(timer)
+  link?.removeEventListener?.('change',refresh)
+  video.removeEventListener('waiting',waiting)
+  video.removeEventListener('loadeddata',loaded)
+  video.removeEventListener('pause',pause)
+  video.removeEventListener('seeked',pause)
+  video.removeEventListener('play',resume)
+  video.removeEventListener('seeking',resume)
+  video.removeEventListener('error',nativeFailed,true)
+  player?.destroy()
+ }
 }

@@ -9,6 +9,7 @@ import (
  "net/http"
  "os"
  "strconv"
+ "strings"
  "time"
 
  "github.com/devseckobz/cloudflix/internal/mediatools"
@@ -112,8 +113,20 @@ func (a *application) copySegment(parent context.Context,source *os.File,p *hlsP
  // Preserve source timestamps. A Matroska seek can return packets from the
  // preceding GOP. MP4 with B frames can deliver the next GOP before -to.
  // Trim on actual presentation times and retain a second for negative DTS.
- args:=[]string{"-nostdin","-v","error","-xerror","-threads","1","-ss",seconds(max(0,start-0.08)),
-  "-copyts","-i","/proc/self/fd/3","-map","0:v:0","-sn","-dn","-to",seconds(end+0.02),"-c:v","copy"}
+ // Matroska seeks can back up a full GOP before a cue. Ask for the
+ // containing cluster and keep its audio preroll for packet-level trimming.
+ // Retry the conservative seek if the muxer misses either track's start.
+ if start>0 && end-start>=0.5 && strings.HasSuffix(strings.ToLower(p.path),".mkv"){
+  data,status,err:=a.muxCopy(ctx,source,p,index,ffmpeg,[]string{"-noaccurate_seek","-ss",seconds(start+0.25)})
+  if err==nil || ctx.Err()!=nil{return data,status,err}
+ }
+ return a.muxCopy(ctx,source,p,index,ffmpeg,[]string{"-ss",seconds(max(0,start-0.08))})
+}
+
+func (a *application) muxCopy(ctx context.Context,source *os.File,p *hlsPlayback,index int,ffmpeg string,seek []string)([]byte,int,error){
+ start,end:=p.cuts[index],p.cuts[index+1]
+ args:=append([]string{"-nostdin","-v","error","-xerror","-threads","1"},seek...)
+ args=append(args,"-copyts","-i","/proc/self/fd/3","-map","0:v:0","-sn","-dn","-to",strconv.FormatFloat(end+0.02,'f',6,64),"-c:v","copy")
  args=compatibilityAudioArgs(args,p.audio,0,true)
  args=append(args,"-muxdelay","0","-muxpreload","0","-output_ts_offset","1","-avoid_negative_ts","disabled",
   "-mpegts_copyts","1","-f","mpegts","pipe:1")

@@ -1,6 +1,8 @@
 # Cloudflix Engine streaming capacity
 
-## Measurements
+See the [v0.1.72 retest and Matroska seek comparison](streaming-capacity-72.md) for measurements using the release archive.
+
+## Original v0.1.71 to v0.1.72 measurements
 
 Start planning around eight simultaneous viewers on a host matching this workload. That assumes four direct streams, two audio conversions and two 480p conversions. For eight unrelated movies that all require video conversion, this machine would be undersized. See the [23 trial records](streaming-capacity.csv) for individual outcomes, errors, CPU time, elapsed delivery time and memory peaks.
 
@@ -14,7 +16,7 @@ Start planning around eight simultaneous viewers on a host matching this workloa
 | Same 720p encode at the same time | 128 | 32 s | 1.597 s | 252.9 MiB | Untested |
 | Direct MP4 | 256 | 40 s | 1.012 s | 244.7 MiB | Untested |
 
-The 256 direct clients received 3,671.64 MB for 40 seconds of media. Sustaining that bitrate requires roughly 734 Mbps of outbound capacity before overhead. The 128 synchronized viewers shared one rendition and needed about 498 Mbps. Independent timelines, qualities and audio tracks may require separate work. The HLS state limit counts file, revision, quality and track combinations. Active viewers can lose a playlist if those states are evicted.
+The 256 direct clients received 3,671.64 MB for 40 seconds of media. Sustaining that bitrate requires roughly 734 Mbps of outbound capacity before overhead. The 128 synchronized viewers shared one rendition and needed about 498 Mbps. Independent timelines, qualities and audio tracks may require separate work. The HLS state limit counts file, revision, quality and track combinations. The server protects playlists used within the last minute. If all 32 slots are protected it refuses a new distinct playlist.
 
 The largest cgroup memory peak across these trials was 252.9 MiB. No out-of-memory kills occurred. The four-viewer 720p test consumed 51.5 CPU seconds in a delivery window of 25.52 seconds, including setup in the CPU figure. CPU saturation is the practical bottleneck for this fixture. A large working set on disk can produce very different memory pressure.
 

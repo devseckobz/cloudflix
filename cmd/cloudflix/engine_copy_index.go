@@ -48,6 +48,28 @@ func copyCuts(ctx context.Context,r io.ReaderAt,size int64,path string,duration 
  return cuts
 }
 
+// Only use an advanced input seek at a verified Matroska video cue.
+// Keep the normal accurate seek for missing, ambiguous or dense tables.
+func (p *hlsPlayback) seekAtCue(ctx context.Context,r io.ReaderAt,index int)bool{
+ if p.seek==nil || index<=0 || index>=p.segments || p.source==nil{return false}
+ p.seek.once.Do(func(){
+  keys:=matroskaKeys(ctx,&indexReader{ctx,r,maxIndexBytes},p.source.Size())
+  if len(keys)<2 || keys[0]!=0{return}
+  aligned:=make([]bool,p.segments)
+  for i:=1;i<len(keys);i++{
+   pos:=keys[i]
+   if pos<=keys[i-1] || pos>=p.duration{return}
+   segment:=int(pos/hlsSegmentSeconds)
+   if segment<=0 || segment>=p.segments || pos!=float64(segment*hlsSegmentSeconds){continue}
+   next:=p.duration
+   if i+1<len(keys){next=keys[i+1]}
+   if next-pos>=0.5{aligned[segment]=true}
+  }
+  p.seek.aligned=aligned
+ })
+ return index<len(p.seek.aligned) && p.seek.aligned[index]
+}
+
 func readIndex(r io.ReaderAt,at,n int64)[]byte{
  if n<1 || n>maxIndexBytes{return nil}
  if source,ok:=r.(*indexReader);ok && (source.ctx.Err()!=nil || n>int64(source.remaining)){return nil}

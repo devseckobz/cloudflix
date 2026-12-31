@@ -5,11 +5,14 @@ embedded Svelte 5 SPA (`frontend/` → `static/dist`). Linux-only at runtime;
 development happens on Windows. Use Docker Desktop with Linux containers for
 testing so test dependencies stay out of the host and WSL Debian.
 
-## "commit it" means build locally and publish a GitHub release
+## "commit it" means commit, push and release
 
-When the owner says "commit it" or "commit and push", the request includes
-publishing the verified release assets to devseckobz/cloudflix. For ordinary
-development or dry runs, leave GitHub unchanged.
+When the owner says "commit it" or "commit and push", build and test locally,
+commit the verified changes, push to `origin main` and publish the GitHub
+release with all five verified assets to `devseckobz/cloudflix`. The request
+authorizes all three steps without a separate publication prompt. A push
+alone does not publish a release. For ordinary development or dry runs,
+leave GitHub unchanged.
 
 1. Check that local main matches origin/main and inspect existing tags. Bump
    exactly one patch version in both the `TAG="vX.Y.Z"` assignment and the

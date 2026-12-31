@@ -8,13 +8,9 @@ import (
  "io"
  "net/http"
  "net/url"
- "os"
  "regexp"
- "sort"
  "strconv"
  "strings"
- "sync"
- "time"
  "unicode/utf8"
 )
 
@@ -29,15 +25,11 @@ type searchHit struct{
  Size int64 `json:"size,omitempty"`
  Seeders string `json:"seeders,omitempty"`
  ArchiveID string `json:"archiveId,omitempty"`
-}
-type searchPage struct{
- hits []searchHit
- expires time.Time
-}
-type movieSearch struct{
- mu sync.Mutex
- pages map[string]searchPage
- active int
+ Provider string `json:"provider,omitempty"`
+ Quality string `json:"quality,omitempty"`
+ Codec string `json:"codec,omitempty"`
+ Audio string `json:"audio,omitempty"`
+ Score int `json:"score"`
 }
 
 var searchHTTP=&http.Client{CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
@@ -49,54 +41,27 @@ var searchYear=regexp.MustCompile(`^(.+)\s+\(?(19[0-9]{2}|20[0-9]{2})\)?$`)
 func (a *application) searchMovies(w http.ResponseWriter,r *http.Request){
  source:=r.PathValue("source")
  query:=strings.Join(strings.Fields(r.URL.Query().Get("q"))," ")
- if utf8.RuneCountInString(query)<3 || len(query)>400 || !searchWords.MatchString(query) || strings.Contains(query,"://") || strings.HasPrefix(strings.ToLower(query),"magnet:"){
+ if utf8.RuneCountInString(query)<3 || len(query)>400 || !searchWords.MatchString(query) || strings.Contains(query,"://") || strings.Contains(strings.ToLower(query),"magnet:"){
   fail(w,400,"Search by movie title.");return
  }
- var key,endpoint string
- switch source{
- case "tmdb":
+ var p searchProvider
+ if source=="tmdb"{
   a.engine.mu.Lock()
-  key=a.engine.tmdbKey
+  p=searchProvider{ID:source,Name:"TMDB",Kind:source,URL:"https://api.themoviedb.org/3/search/movie",Key:a.engine.tmdbKey,Enabled:a.engine.tmdbKey!=""}
   a.engine.mu.Unlock()
-  if key==""{respond(w,200,map[string]bool{"unconfigured":true});return}
-  endpoint="https://api.themoviedb.org/3/search/movie"
- case "archive":
-  endpoint="https://archive.org/advancedsearch.php"
- case "indexer":
-  endpoint=os.Getenv("CLOUDFLIX_TORZNAB_URL")
-  key=os.Getenv("CLOUDFLIX_TORZNAB_KEY")
-  if endpoint==""{respond(w,200,map[string]bool{"unconfigured":true});return}
- default:
-  fail(w,404,"Unknown search source.");return
+ }else{
+  var ok bool
+  p,ok=a.lookupSearchProvider(source)
+  if !ok && source!="indexer"{fail(w,404,"Unknown search source.");return}
  }
- // Independent budgets keep a slow indexer from blocking library or TMDB results.
- s:=&a.search
- id:=source+" "+strings.ToLower(query)
- s.mu.Lock()
- if page,ok:=s.pages[id];ok && time.Now().Before(page.expires){
-  s.mu.Unlock()
-  respond(w,200,map[string]any{"results":page.hits});return
+ if !p.Enabled{respond(w,200,map[string]bool{"unconfigured":true});return}
+ hits,err:=a.search.query(r.Context(),p,query)
+ switch err{
+ case nil:respond(w,200,map[string]any{"results":hits})
+ case errSearchBusy:fail(w,429,"Search is busy. Try again shortly.")
+ case errSearchCooldown:fail(w,503,"This source is temporarily paused. Try again shortly.")
+ default:fail(w,502,"This source is unavailable. Try again.")
  }
- if s.active>=12{
-  s.mu.Unlock()
-  fail(w,429,"Search is busy. Try again shortly.");return
- }
- s.active++
- s.mu.Unlock()
- defer func(){s.mu.Lock();s.active--;s.mu.Unlock()}()
- ctx,cancel:=context.WithTimeout(r.Context(),5*time.Second);defer cancel()
- hits,err:=findMovies(ctx,source,endpoint,query,key)
- if err!=nil{
-  fail(w,502,"This source is unavailable. Try again.");return
- }
- s.mu.Lock()
- if s.pages==nil{s.pages=make(map[string]searchPage)}
- if len(s.pages)>=128{
-  for k:=range s.pages{delete(s.pages,k);break}
- }
- s.pages[id]=searchPage{hits,time.Now().Add(2*time.Minute)}
- s.mu.Unlock()
- respond(w,200,map[string]any{"results":hits})
 }
 
 func findMovies(ctx context.Context,source,endpoint,query,key string)([]searchHit,error){
@@ -130,35 +95,43 @@ func findMovies(ctx context.Context,source,endpoint,query,key string)([]searchHi
   q.Set("q",query)
   if key!=""{q.Set("apikey",key)}
   req.URL.RawQuery=q.Encode()
+ case "prowlarr":
+  // Include a leading slash even when the configured base has no path.
+  req.URL.Path=strings.TrimRight(req.URL.Path,"/")+"/api/v1/search"
+  q.Set("query",query)
+  q.Set("categories","2000")
+  q.Set("type","search")
+  q.Set("limit","50")
+  req.URL.RawQuery=q.Encode()
+  req.Header.Set("X-Api-Key",key)
+ default:return nil,errors.New("unknown source")
  }
  res,err:=searchHTTP.Do(req)
  if err!=nil{return nil,err}
  defer res.Body.Close()
  if res.StatusCode!=200{return nil,errors.New("search failed")}
  hits,err:=readSearch(source,io.LimitReader(res.Body,1<<20))
- if err==nil && source=="archive"{
-  // Prefer the film over trailers, excerpts and similarly named uploads.
-  rank:=func(hit searchHit)int{
-   name:=strings.TrimSpace(hit.Title)
-   if strings.EqualFold(name,title){return 0}
-   if parts:=searchYear.FindStringSubmatch(name);parts!=nil && strings.EqualFold(parts[1],title){return 0}
-   if strings.HasPrefix(strings.ToLower(name),strings.ToLower(title)){return 1}
-   return 2
-  }
-  sort.SliceStable(hits,func(i,j int)bool{return rank(hits[i])<rank(hits[j])})
-  hits=hits[:min(len(hits),6)]
- }
- return hits,err
+ if err!=nil{return nil,err}
+ if source=="tmdb"{return hits,nil}
+ return rankReleases(hits,source,query,key),nil
 }
 
 func readSearch(source string,r io.Reader)([]searchHit,error){
  hits:=make([]searchHit,0,6)
- seen:=make(map[string]bool)
+ seen:=make(map[string]int)
  add:=func(hit searchHit){
-  hit.Hash=strings.ToLower(hit.Hash)
+  hit.Hash=normalizeInfoHash(hit.Hash)
   hit.Title=strings.TrimSpace(hit.Title)
-  if hit.Title=="" || len(hit.Title)>512 || !searchHash.MatchString(hit.Hash) || strings.Trim(hit.Hash,"0")=="" || seen[hit.Hash] || len(hits)>=20{return}
-  seen[hit.Hash]=true
+  if hit.Title=="" || len(hit.Title)>512 || hit.Hash=="" || len(hits)>=50{return}
+  if i,ok:=seen[hit.Hash];ok{
+   if hits[i].Seeders=="" || searchSeeds(hit)>searchSeeds(hits[i]){
+    hits[i].Seeders=hit.Seeders
+    if hit.Provider!=""{hits[i].Provider=hit.Provider}
+   }
+   return
+  }
+  seen[hit.Hash]=len(hits)
+  if hit.Size<0{hit.Size=0}
   // Never forward arbitrary peer hints, source URLs or API keys to the browser.
   params:=url.Values{"dn":{hit.Title}}
   if hit.ArchiveID!=""{
@@ -192,7 +165,24 @@ func readSearch(source string,r io.Reader)([]searchHit,error){
    if json.Unmarshal(raw,&doc)!=nil{continue}
    license,err:=url.Parse(doc.LicenseURL)
    if err!=nil || license.Hostname()!="creativecommons.org" || (!strings.HasPrefix(license.Path,"/publicdomain/")&&!strings.HasPrefix(license.Path,"/licenses/")) || !archiveItem.MatchString(doc.Identifier){continue}
-   add(searchHit{Title:doc.Title,Year:doc.Year.String(),Hash:doc.Btih,ArchiveID:doc.Identifier})
+   year:=doc.Year.String()
+   if len(year)!=4{year=""}
+   add(searchHit{Title:doc.Title,Year:year,Hash:doc.Btih,ArchiveID:doc.Identifier})
+  }
+ case "prowlarr":
+  var items []struct{
+   Title,Indexer,Protocol,InfoHash,MagnetURL,DownloadURL string
+   Size int64
+   Seeders *uint32
+  }
+  if err:=json.NewDecoder(r).Decode(&items);err!=nil{return nil,err}
+  if items==nil{return nil,errors.New("missing Prowlarr results")}
+  for _,item:=range items{
+   if item.Protocol!="" && !strings.EqualFold(item.Protocol,"torrent"){continue}
+   hit:=searchHit{Title:item.Title,Size:item.Size,Hash:releaseHash(item.InfoHash,item.MagnetURL,item.DownloadURL)}
+   if item.Seeders!=nil{hit.Seeders=strconv.FormatUint(uint64(*item.Seeders),10)}
+   if indexerLabel.MatchString(item.Indexer){hit.Provider=item.Indexer}
+   add(hit)
   }
  case "indexer":
   var data struct{
@@ -200,15 +190,15 @@ func readSearch(source string,r io.Reader)([]searchHit,error){
    Items []struct{
     Title string `xml:"title"`
     Link string `xml:"link"`
+    Enclosure struct{URL string `xml:"url,attr"`} `xml:"enclosure"`
     Size int64 `xml:"size"`
     Attr []struct{Name string `xml:"name,attr"`;Value string `xml:"value,attr"`} `xml:"attr"`
    } `xml:"channel>item"`
   }
   if err:=xml.NewDecoder(r).Decode(&data);err!=nil{return nil,err}
   for _,item:=range data.Items{
-   if len(hits)==6{break}
    hit:=searchHit{Title:item.Title,Size:item.Size}
-   link:=item.Link
+   var link string
    for _,a:=range item.Attr{
     switch a.Name{
     case "infohash":hit.Hash=a.Value
@@ -216,9 +206,7 @@ func readSearch(source string,r io.Reader)([]searchHit,error){
     case "seeders":if _,err:=strconv.ParseUint(a.Value,10,32);err==nil{hit.Seeders=a.Value}
     }
    }
-   if u,err:=url.Parse(link);err==nil && u.Scheme=="magnet"{
-    if hash,ok:=strings.CutPrefix(u.Query().Get("xt"),"urn:btih:");ok{hit.Hash=hash}
-   }
+   hit.Hash=releaseHash(hit.Hash,link,item.Link,item.Enclosure.URL)
    add(hit)
   }
  }

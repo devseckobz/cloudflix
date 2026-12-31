@@ -60,6 +60,7 @@ print_access_url(){
 [[ "${EUID}" -eq 0 ]] || die "Run with root privileges: wget -qO- https://raw.githubusercontent.com/devseckobz/cloudflix/main/installer/install.sh | sudo bash"
 command -v systemctl >/dev/null || die "systemd is required"
 [[ "$(uname -s)" == "Linux" ]] || die "Linux required"
+[[ "${CLOUDFLIX_PROWLARR:-0}" =~ ^[01]$ ]] || die "CLOUDFLIX_PROWLARR must be 0 or 1."
 case "$(uname -m)" in
  x86_64|amd64) ARCH="amd64";;
  *) die "Cloudflix releases require a Linux amd64 (x86_64) server.";;
@@ -188,7 +189,7 @@ fi
 # Cloudflix itself never receives arbitrary root shell execution capability.
 if fetch "https://raw.githubusercontent.com/$REPO/main/installer/setup-web-updater.sh" "$work/setup-web-updater.sh";then
  if ! /bin/bash "$work/setup-web-updater.sh";then
-  info "WARNING: Could not enable web updates; use the one-line updater instead."
+  info "WARNING: Settings helper setup incomplete. Retry installer/setup-web-updater.sh as root."
  fi
 else
  info "WARNING: Could not fetch updater helper; use the one-line updater instead."

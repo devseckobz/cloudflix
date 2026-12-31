@@ -68,3 +68,19 @@ chmod 0644 "$UNITS/cloudflix-update.path" "$UNITS/cloudflix-update.service"
 systemctl daemon-reload
 systemctl enable --now cloudflix-update.path
 printf '[cloudflix] Web updater enabled. Use Settings > Software Updates.\n'
+
+# Install only the root-owned control bridge. Download the optional application
+# itself only after an explicit installer or Settings request.
+PROWLARR_WORKER_SHA256=879b8a37fd19f880b7a3e168648475233b6ea2669ea6704241ed7b742d0c5580
+worker=prowlarr-worker.sh
+fetch "$BASE/$worker" "$work/$worker"
+printf '%s  %s\n' "$PROWLARR_WORKER_SHA256" "$work/$worker" | sha256sum -c - >/dev/null
+/bin/bash -n "$work/$worker"
+install -o root -g root -m 0755 "$work/$worker" "$HELPERS/$worker.next"
+mv -fT -- "$HELPERS/$worker.next" "$HELPERS/$worker"
+"$HELPERS/$worker" --setup
+printf '[cloudflix] Search service controls installed. Use Settings to manage Prowlarr.\n'
+if [[ "${CLOUDFLIX_PROWLARR:-0}" == 1 ]];then
+ "$HELPERS/$worker" --enable
+ printf '[cloudflix] Prowlarr is available locally at http://127.0.0.1:19696. Complete first-run authentication and add indexers over an SSH tunnel.\n'
+fi

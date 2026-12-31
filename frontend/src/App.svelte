@@ -1,6 +1,7 @@
 <script lang="ts">
  import { onMount, tick } from 'svelte'
  import DownloaderSearch from './DownloaderSearch.svelte'
+ import SearchSettings from './SearchSettings.svelte'
  import { Button } from '$lib/components/ui/button/index.js'
  import * as Card from '$lib/components/ui/card/index.js'
  import { Badge } from '$lib/components/ui/badge/index.js'
@@ -1710,6 +1711,7 @@
       </div>
       <p class="settings-hint">Updates run through a restricted, root-owned systemd helper. The web app cannot run arbitrary commands.</p>
      </Card.Root>
+     <SearchSettings {call}/>
      <Card.Root class="settings-panel sessions-settings-panel" aria-label="Active sessions">
       <div class="settings-panel-header">
        <div class="settings-panel-icon"><MonitorSmartphone size={21}/></div>
@@ -1840,7 +1842,8 @@
        </div>
        {#if !pasteMagnet}
         <DownloaderSearch existing={new Set(movies.map(movie=>movie.hash))}
-         request={(source,query,signal)=>call('search/'+source+'?q='+encodeURIComponent(query),'GET',undefined,signal)}
+         getProviders={signal=>call('search-providers','GET',undefined,signal)}
+         request={(source,query,signal)=>call('search/'+encodeURIComponent(source)+'?q='+encodeURIComponent(query),'GET',undefined,signal)}
          copy={copySearchMagnet} choose={add} settings={()=>navigate('settings')} {formatBytes} busy={submitting}
          configured={!tmdbChecked||tmdbConfigured}/>
        {:else}

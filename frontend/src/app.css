@@ -1677,6 +1677,9 @@
   background: color-mix(in oklch, var(--background) 82%, transparent);
   backdrop-filter: none;
 }
+/* A confirmation can open over an existing source picker portal. */
+[data-slot="alert-dialog-overlay"] { z-index: 70; }
+[data-slot="alert-dialog-content"] { z-index: 71; }
 [data-slot="alert-dialog-content"],
 .magnet-dialog,
 .file-inspector {

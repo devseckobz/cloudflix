@@ -28,7 +28,9 @@ The installer aborts if TCP port 80 is occupied, asks you to set a 6-digit PIN, 
 
 The header search only filters downloaded movies. For new movies, use **Downloader → Find a movie**. After three characters and a 220 ms typing pause, Cloudflix searches TMDB. Editing the query cancels pending requests.
 
-Select a TMDB movie to open **Magnet sources**. Only then does Cloudflix send its title and year to Internet Archive and your optional Torznab indexer. Each source can respond independently. Choose **Download** beside a release and confirm to queue it, or use **Paste magnet** if you already have a link. Closing the dialog cancels pending source searches. The server caches up to 128 result pages for two minutes.
+Select a TMDB movie to open **Magnet sources**. Cloudflix Search checks Open Movies locally and sends the title and year to enabled remote providers in parallel. Results appear as each source responds. Duplicate info hashes collapse into one release. Filter by quality or sort by match, seeders or size. Quality and audio labels are inferred from release titles. Choose **Download** and confirm to queue a release, or use **Paste magnet**. Closing the dialog cancels outstanding lookups. The server caches up to 128 result pages for two minutes.
+
+Use **Settings → Search providers** to switch sources on or off, see provider health and optionally enable managed Prowlarr. Cloudflix can install it for you. You still choose and configure your own indexers. See [Hybrid search setup and Docker tests](docs/hybrid-search.md) for existing-server setup, multiple providers and performance measurements.
 
 Internet Archive results require a torrent hash and a listed Creative Commons or public-domain license URL. Open the source link to review the item. Matches depend on the catalog and availability of peers.
 

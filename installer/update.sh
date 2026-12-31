@@ -328,7 +328,7 @@ info "Update completed. Movies, PIN and TMDB settings preserved."
 if [[ "${CLOUDFLIX_NONINTERACTIVE:-0}" != "1" ]];then
  if fetch "https://raw.githubusercontent.com/$REPO/main/installer/setup-web-updater.sh" "$work/setup-web-updater.sh";then
  if ! /bin/bash "$work/setup-web-updater.sh";then
-  info "WARNING: Could not enable the Settings updater. The one-line updater still works."
+  info "WARNING: Settings helper setup incomplete. Retry installer/setup-web-updater.sh as root."
  fi
 else
  info "WARNING: Could not fetch the Settings updater service. Retry the one-line updater later."

@@ -14,6 +14,9 @@ UPDATER_PATH="/etc/systemd/system/cloudflix-update.path"
 UPDATER_UNIT="/etc/systemd/system/cloudflix-update.service"
 CADDY_SNIPPET="/etc/caddy/conf.d/cloudflix.caddy"
 KEEP_DATA="${CLOUDFLIX_KEEP_DATA:-0}"
+PROWLARR_BIN=/opt/cloudflix-prowlarr
+PROWLARR_STATE=/var/lib/cloudflix-prowlarr
+PROWLARR_DATA=/var/lib/cloudflix-prowlarr-data
 
 log(){ printf '[cloudflix] %s\n' "$*"; }
 die(){ printf '[cloudflix] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -45,6 +48,18 @@ guard_directory(){
 guard_directory "$CONFIG_DIR"
 guard_directory "$HELPER_DIR"
 guard_directory "$UPDATER_STATE"
+guard_directory "$PROWLARR_BIN"
+guard_directory "$PROWLARR_STATE"
+guard_directory "$PROWLARR_DATA"
+if [[ -d "$PROWLARR_BIN" && ! -f "$PROWLARR_BIN/.cloudflix-version" ]];then
+ die "Unexpected directory $PROWLARR_BIN. Review it before uninstalling."
+fi
+if [[ -d "$PROWLARR_DATA" && "$(getent passwd cloudflix-prowlarr | cut -d: -f6-7 || true)" != "$PROWLARR_DATA:/usr/sbin/nologin" ]];then
+ die "Unexpected account for $PROWLARR_DATA. Review it before uninstalling."
+fi
+for unit in cloudflix-prowlarr.path cloudflix-prowlarr-worker.service cloudflix-prowlarr.service;do
+ [[ ! -L "/etc/systemd/system/$unit" ]] || die "Unexpected symlink for $unit."
+done
 if [[ "$KEEP_DATA" == "0" ]];then guard_directory "$DATA_DIR";fi
 [[ ! -L "$UPDATER_PATH" && ! -L "$UPDATER_UNIT" ]] || die "Unexpected symlink at updater systemd unit; review manually."
 [[ ! -L "$UNIT" && ! -L "$BIN" ]] || die "Unexpected symlink at the service or binary path. Review manually."
@@ -52,6 +67,15 @@ if [[ "$KEEP_DATA" == "0" ]];then guard_directory "$DATA_DIR";fi
 # Do not remove an installation mid-upgrade.
 if systemctl is-active --quiet cloudflix-update.service;then
  die "A Cloudflix update is in progress. Uninstall after it finishes."
+fi
+if [[ -d "$PROWLARR_STATE" ]];then
+ [[ -f "$PROWLARR_STATE/lock" && ! -L "$PROWLARR_STATE/lock" && "$(stat -c %u "$PROWLARR_STATE")" == 0 ]] || die "Unexpected managed Prowlarr state directory."
+ exec 9<"$PROWLARR_STATE/lock"
+ flock -n 9 || die "Prowlarr management in progress. Uninstall after it finishes."
+fi
+if [[ -f /etc/systemd/system/cloudflix-prowlarr.path ]];then
+ systemctl disable --now cloudflix-prowlarr.path || die "Unable to stop the Prowlarr watcher."
+ systemctl stop cloudflix-prowlarr-worker.service || die "Unable to stop the Prowlarr worker."
 fi
 if [[ -f "$UPDATER_PATH" ]];then
  systemctl disable --now cloudflix-update.path || die "Unable to stop the web update watcher."
@@ -70,10 +94,24 @@ if [[ -f "$UNIT" ]] || systemctl is-active --quiet cloudflix.service;then
   fi
   systemctl disable cloudflix.service || die "Unable to disable Cloudflix. No files removed."
 fi
+if [[ -f /etc/systemd/system/cloudflix-prowlarr.service ]];then
+ systemctl disable --now cloudflix-prowlarr.service || die "Unable to stop managed Prowlarr."
+fi
 
 # Remove only installer-owned, hard-coded paths. Never remove the parent
 # /etc/caddy, /etc/systemd, /usr/local/bin or /var/lib directories.
 if [[ -f "$UNIT" ]];then rm -f -- "$UNIT";fi
+rm -f -- /etc/systemd/system/cloudflix-prowlarr{.path,-worker.service,.service}
+if [[ -d "$PROWLARR_BIN" ]];then rm -rf --one-file-system -- "$PROWLARR_BIN";fi
+if [[ -d "$DATA_DIR" && ! -L "$DATA_DIR" ]];then rm -f -- "$DATA_DIR/prowlarr.request";fi
+if [[ "$KEEP_DATA" == 0 ]];then
+ for dir in "$PROWLARR_DATA" "$PROWLARR_STATE";do
+  if [[ -d "$dir" ]];then rm -rf --one-file-system -- "$dir";fi
+ done
+ if [[ "$(getent passwd cloudflix-prowlarr | cut -d: -f6-7 || true)" == "$PROWLARR_DATA:/usr/sbin/nologin" ]];then
+  userdel cloudflix-prowlarr || log "Could not delete the managed Prowlarr account."
+ fi
+fi
 systemctl daemon-reload
 systemctl reset-failed cloudflix.service >/dev/null 2>&1 || true
 # Remove only the root-owned, Cloudflix-specific helper units and scripts.

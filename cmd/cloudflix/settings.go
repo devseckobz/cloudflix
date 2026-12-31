@@ -100,6 +100,7 @@ func (a *application) saveSettings(w http.ResponseWriter,r *http.Request){
  }
  if a.engine.tmdbKey!=key{
   a.engine.tmdbKey=key
+  a.search.resetProviders()
   for _,item:=range a.engine.entries{
    if key!="" && item.poster==""{
     item.lookedUp=false

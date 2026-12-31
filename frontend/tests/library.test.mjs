@@ -55,7 +55,7 @@ test('downloader badge counts only active torrent transfers',()=>{
  assert.equal(countDownloading(movies),1)
  assert.equal(countDownloading(movies.filter(m=>m.status!=='downloading')),0)
 })
-// Production passes the server's oldest-first queue to the Premiere shelf.
+// Production passes the server's oldest-first queue to the Orbit shelf.
 test('recent order keeps pagination stable and leaves the input unmodified',()=>{
  const movies=['Zoo','Blue','Echo','Draft'].map((title,i)=>({hash:String(i),year:'2026',title,status:i===3?'paused':'completed'}))
  const page=n=>selectLibraryPage(movies,'',n,2,'recent').movies.map(movie=>movie.title)

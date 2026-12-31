@@ -17,18 +17,24 @@ test('PIN login uses app validation rather than native browser popup', () => {
   assert.match(login, /maxlength="6"/)
 })
 
-test('login stays minimal without any visible PIN label or heading', () => {
-  assert.doesNotMatch(login, /Enter your PIN/)
-  assert.doesNotMatch(login, /Unlock your movie library/)
-  assert.doesNotMatch(login, /<label for="pin">/)
-  assert.doesNotMatch(login, />6-digit access PIN</)
+test('Orbit sign-in has a labelled keypad with a single native PIN field', () => {
+  assert.match(login, /<h1>Welcome back<\/h1>/)
+  assert.match(login, /Enter your PIN to unlock Cloudflix/)
+  assert.equal(login.match(/<InputOTP.Root/g).length,1)
+  assert.match(login, /aria-label="PIN keypad"/)
+  assert.match(login, /aria-label="Delete last digit"/)
+  assert.match(login, /onclick=\{\(\)=>enterDigit\(digit\)\}/)
+  assert.match(login, /type="submit" disabled=\{submitting\|\|pin.length!==6\}/)
   assert.match(login, /aria-label="Access PIN"/)
-  assert.match(login, /Continue/)
+  assert.match(login, /Unlock/)
+  const slot=readFileSync(new URL('../src/lib/components/ui/input-otp/input-otp-slot.svelte',import.meta.url),'utf8')
+  assert.doesNotMatch(slot,/\{cell\.char\}/)
+  assert.match(slot,/aria-hidden="true">•/)
 })
 
 test('successful logout clears the session then navigates to the root URL', () => {
   const start = component.indexOf('const signOut=async()=>')
-  const end = component.indexOf('const add=async()=>', start)
+  const end = component.indexOf('const add=async(', start)
   assert.ok(start > 0 && end > start, 'logout handler must exist')
   const signOut = component.slice(start, end)
   assert.match(signOut, /await call\('auth\/logout','POST',\{\}\)/)

@@ -9,11 +9,16 @@ const backend=readFileSync(new URL('../../cmd/cloudflix/main.go',import.meta.url
 const dialog=source.slice(source.indexOf('{#if fileViewer}'),source.indexOf('{#if selected}',source.indexOf('{#if fileViewer}')))
 const downloader=source.slice(source.indexOf('<div class="dashboard-content download-page">'),source.indexOf('   {/if}\n   <footer'))
 
-test('browser favicon matches the Premiere cloud and play mark',()=>{
- assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="\/favicon\.svg\?v=2">/)
- assert.match(favicon, /<svg[^>]*viewBox="0 0 36 36"/)
- assert.match(favicon, /fill="#ffb56e"/)
- assert.ok(source.includes(favicon.match(/<path .*? d="[^"]+"/)[0].split(' d=')[1]))
+test('Cloudflix favicon and inline logo share all three folds of the cinema ribbon',()=>{
+ assert.match(html, /<link rel="icon" type="image\/svg\+xml" sizes="any" href="\/favicon\.svg\?v=4">/)
+ assert.match(html, /<meta name="theme-color" content="#080e1b">/)
+ assert.match(favicon, /<svg[^>]*viewBox="0 0 512 512"/)
+ assert.match(favicon, /fill="#a9d9ff"/)
+ const shapes=svg=>svg.match(/<(?:path|circle) [^>]*\/>/g)
+ const mark=source.slice(source.indexOf('{#snippet orbitMark()}'),source.indexOf('{#snippet wordmark()}'))
+ assert.equal(shapes(favicon).length,3)
+ assert.deepEqual(shapes(mark),shapes(favicon))
+ assert.match(source, /\{#snippet wordmark\(\)\}\s+\{@render orbitMark\(\)\}/)
 })
 
 test('file inspection is available for all download statuses including rejected torrents',()=>{

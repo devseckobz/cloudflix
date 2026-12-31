@@ -1,4 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" role="img" aria-label="Cloudflix">
- <rect width="36" height="36" rx="8" fill="#0b0d13"/>
- <path fill="#ffb56e" fill-rule="evenodd" d="M8 30a8 8 0 0 1-1-16 11 11 0 0 1 22 1 7.6 7.6 0 0 1-1 15H8Zm6-17v13l11-6.5z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Cloudflix">
+ <path fill="#3985f5" d="M66 61Q66 21 101 21Q111 21 121 27L176 59V319L66 383Z"/>
+ <path fill="#65c1ff" d="M66 382L288 254L398 320L121 481Q111 487 101 487Q66 487 66 447Z"/>
+ <path fill="#a9d9ff" d="M175 58L457 221Q476 232 476 254Q476 276 457 287L398 321L175 192Z"/>
 </svg>

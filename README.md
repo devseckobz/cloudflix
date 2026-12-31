@@ -18,11 +18,26 @@ The installer aborts if TCP port 80 is occupied, asks you to set a 6-digit PIN, 
 
 - **Downloads:** metadata is fetched before any movie content; only `.mp4`, `.mkv` and `.srt` files are selected, and magnets without an MP4/MKV are rejected.
 - **Capacity:** the Downloader shows free disk space; capacity is checked before download and again on resume, reserving unfinished and paused jobs plus a 64 MB safety margin. If the movie will not fit or disk space cannot be read, the queue shows an error and starts nothing.
-- **Premiere library** shows the latest additions first, ten movies per page. Browse featured movies with the arrows, search by title or year, or open a movie to watch. Closing the player retains a local resume point for the signed-in session. Finishing the movie clears it. Sign out from Settings.
+- **Orbit library** shows the latest additions first, twelve movies per page. Browse featured movies with the arrows, search by title or year, select a poster to play, or select its title for details and files. Use Add magnet from any page to queue a download. Closing the player retains a local resume point for the signed-in session. Finishing the movie clears it. Sign out from Settings.
 - **Queue and storage** keep the Files list in memory and request metadata again after a restart. Cloudflix saves path fingerprints so cleanup can protect files even when peers are offline. Older entries without a complete ownership record can block cleanup while metadata loads. In that case, **Remove from queue** leaves files on disk. Once removed, unclaimed files may appear in the next cleanup preview.
 - **Theater** prefers the full movie over a sample or trailer. For multi-video downloads, use the file selector to choose what plays and what **Download** saves. Auto can recover when the browser reports missing audio. It preserves your position and selected track. Audio and subtitle preferences are stored per movie in the current browser. The player supports remote navigation, media keys and larger controls on recognized TV browsers.
 - **Media tools:** release binaries embed private, static `ffmpeg`/`ffprobe`, extracted to `/var/lib/cloudflix/runtime-tools` on first MKV playback; no system FFmpeg is needed. Built from pinned FFmpeg and x264 sources by `scripts/build-media-tools.sh`; releases ship their sources, recipe, checksums and GPL notices. Cloudflix is MIT; the tools keep their own licenses.
 - **TMDB:** open **Settings → TMDB Movie Metadata** to add a 32-character v3 API key or an API Read Access Token. It is verified against TMDB and stored server-side; the browser never receives it. [Get a token](https://www.themoviedb.org/settings/api).
+
+## Live search
+
+Search filters the library immediately. After three characters and a 220 ms typing pause, Cloudflix sends the title to Internet Archive, TMDB if configured, and your optional Torznab indexer. Each source can show results independently. Editing the query cancels pending requests. The server holds up to 128 result pages in memory for two minutes.
+
+Choose **Find magnets** on a TMDB match to narrow the search by title and year. TMDB supplies metadata only. Internet Archive results require a torrent hash and a listed Creative Commons or public-domain license URL. Open the source link to review the item. Matches depend on the catalog and availability of peers. You can copy a magnet or confirm a download through the usual file and disk checks.
+
+To add a movie indexer, set these variables in `/etc/cloudflix/cloudflix.env` and restart the Cloudflix service. Use the full Torznab API endpoint from a trusted Jackett or Prowlarr indexer accessible to the server. Keep the API key in the server environment.
+
+```ini
+CLOUDFLIX_TORZNAB_URL=http://127.0.0.1:9117/api/v2.0/indexers/INDEXER/results/torznab/api
+CLOUDFLIX_TORZNAB_KEY=YOUR_INDEXER_KEY
+```
+
+The optional indexer must return a public v1 info hash or magnet link. Cloudflix reconstructs public magnets from those hashes. Private tracker credentials and arbitrary torrent download URLs are excluded.
 
 ## Update
 

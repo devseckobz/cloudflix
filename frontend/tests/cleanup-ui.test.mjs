@@ -23,12 +23,16 @@ test('the Downloader offers a cleanup action for files no torrent owns',()=>{
  assert.doesNotMatch(downloader,/\{#if leftoversChecked && leftoverCount>0\}/)
 })
 
-test('Clean up sits to the left of the filter toggles in one toolbar group',()=>{
- const tools=downloader.indexOf('class="download-queue-tools"')
+test('Clean up appears once beside Downloads and the filters stay in the queue toolbar',()=>{
+ const heading=downloader.indexOf('class="downloader-heading"')
  const cleanup=downloader.indexOf('class="cleanup-button"')
+ const stats=downloader.indexOf('class="stat-grid downloader-stats"')
+ const toolbar=downloader.indexOf('class="download-queue-toolbar"')
  const filters=downloader.indexOf('class="download-queue-filters"')
- assert.ok(tools>0 && cleanup>tools && filters>cleanup,'Clean up must precede the filters inside the tools group')
- assert.match(css,/\.download-queue-tools\s*\{[\s\S]*?display:\s*inline-flex/)
+ assert.ok(heading>0 && cleanup>heading && stats>cleanup)
+ assert.equal(downloader.lastIndexOf('class="cleanup-button"'),cleanup)
+ assert.ok(toolbar>stats && filters>toolbar && filters<downloader.indexOf('{#if queueItems.length}'))
+ assert.match(css,/\.downloader-heading\s*\{[^}]*display:\s*flex/)
 })
 
 test('cleanup always confirms before deleting and reports what it freed',()=>{
@@ -46,7 +50,7 @@ test('the scan runs when the Downloader opens, and is read-only',()=>{
 
 test('the cleanup button is styled as a compact, non-stretching control',()=>{
  assert.match(css,/\.cleanup-button\s*\{[\s\S]*?flex:\s*0 0 auto/)
- assert.match(css,/\.cleanup-button\s*\{[\s\S]*?height:\s*30px/)
+ assert.match(css,/\.cleanup-button\s*\{[\s\S]*?height:\s*38px/)
 })
 
 test('the magnet Add button cannot grow when the textarea is resized',()=>{

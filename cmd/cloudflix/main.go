@@ -32,6 +32,7 @@ var version = "dev"
 type application struct {
  db *sql.DB
  engine *engine
+ search movieSearch
  playback *mkvManager
  tmdbKey string
  dataDir string
@@ -99,6 +100,7 @@ func main() {
  mux.HandleFunc("POST /api/auth/login",a.login)
  mux.HandleFunc("POST /api/auth/logout",a.require(a.logout))
  mux.HandleFunc("GET /api/state",a.require(a.state))
+ mux.HandleFunc("GET /api/search/{source}",a.require(a.searchMovies))
  mux.HandleFunc("GET /api/movies/{hash}/overview",a.require(a.movieOverview))
  mux.HandleFunc("GET /api/session",a.require(a.sessionResume))
  mux.HandleFunc("POST /api/session/watching",a.require(a.sessionWatching))

@@ -34,8 +34,7 @@ test('the subtitle menu stacks above the theater backdrop',()=>{
 
 // Track selectors and toolbar buttons share one control size.
 test('toolbar controls share one size token',()=>{
- // The tokens live in the actions rule that declares them; the first
- // .cinema-player-actions block only handles layout.
+ // Match the rule that declares both tokens, independent of responsive overrides.
  const actions=(stripped.match(/\.cinema-player-actions \{[^}]*--toolbar-control-height:[^}]*\}/)||[])[0]||''
  assert.match(actions,/--toolbar-control-height:/)
  assert.match(actions,/--toolbar-control-font:/)
@@ -49,4 +48,14 @@ test('toolbar controls share one size token',()=>{
 test('subtitle dropdown offers None first and defaults to it',()=>{
  assert.match(app,/const selectedSubtitle = \$derived\(findSavedCaption\(playbackTracks,playbackPreferences.caption\)\)/)
  assert.match(app,/<Select\.Item value="none">None<\/Select\.Item>/)
+})
+
+test('player exposes playback details on demand and names each track picker',()=>{
+ const player=app.slice(app.indexOf('<header class="cinema-player-heading">'))
+ assert.match(player,/aria-controls="engine-stats" aria-expanded=\{detailsOpen\}/)
+ assert.match(player,/id="engine-stats" hidden=\{!detailsOpen\}/)
+ assert.match(player,/\{#each details as stat\}/)
+ for(const name of ['Video file','Video quality','Subtitles','Audio track']){
+  assert.ok(player.includes('aria-label="'+name+'"'),'missing label for '+name)
+ }
 })

@@ -39,9 +39,17 @@
 .cloud-mark { color: var(--primary); width: 34px; height: 34px; }
 .brand-button strong, .auth-wordmark strong { font-weight: 800; }
 .topbar nav { gap: clamp(15px,2.3vw,36px); font-size: 14px; }
-.topbar nav button { min-height: 44px; gap: 5px; color: #c3c5cc; }
-.topbar nav button:is([aria-current],:hover) { font-weight: 700; color: white; }
-.nav-count { background: var(--primary); color: var(--primary-foreground); border-radius: 16px; padding: 1px 6px; font-size: 11px; }
+.topbar nav button { position: relative; min-height: 44px; gap: 6px; color: var(--muted-foreground); font-weight: 650; }
+.topbar nav button:hover { color: var(--foreground); }
+.topbar nav button[aria-current] { color: var(--primary); }
+.topbar nav button[aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 1px;
+  height: 2px;
+  background: currentColor;
+}
+.nav-count { background: var(--secondary); border-radius: 16px; padding: 1px 6px; font-size: 11px; }
 .nav-tools { margin-left: auto; gap: 13px; }
 .search-toggle, .feature-controls button {
   background: rgb(255 255 255 / 8%);
@@ -50,14 +58,15 @@
   height: 40px;
   border-radius: 50%;
 }
+.search-toggle { background: transparent; }
 .search-toggle:hover, .feature-controls button:hover { background: rgb(255 255 255 / 18%); }
 .add-magnet, .feature-action button {
   gap: 7px;
   background: var(--primary);
   color: var(--primary-foreground);
-  border-radius: 8px;
-  padding: 0 17px;
-  height: 42px;
+  border-radius: 999px;
+  padding: 0 19px;
+  height: 44px;
   font-weight: 750;
   font-size: 14px;
 }
@@ -68,7 +77,7 @@
   padding: 0 6px 0 15px;
   background: var(--card);
   gap: 12px;
-  border-radius: 9px;
+  border-radius: 999px;
   border: 1px solid var(--input);
 }
 .nav-movie-search:focus-within { border-color: var(--primary); }
@@ -110,10 +119,10 @@
 }
 .page-title h1,
 .downloader-heading h1 {
-  font-size: 27px;
+  font-size: clamp(28px, 3vw, 36px);
   line-height: 1.2;
   letter-spacing: -1px;
-  font-weight: 650;
+  font-weight: 750;
   margin: 0 0 8px;
 }
 .page-title p,
@@ -143,10 +152,6 @@
 }
 [data-sonner-toaster] [data-sonner-toast][data-type="success"] [data-icon] { color: var(--success); }
 [data-sonner-toaster] [data-sonner-toast][data-type="error"] [data-icon] { color: var(--destructive); }
-@media (max-width: 720px) {
-  /* Clear the fixed bottom nav. */
-  [data-sonner-toaster] { bottom: calc(76px + env(safe-area-inset-bottom)); }
-}
 
 /* ------------------------------------------------------------------ footer */
 
@@ -161,6 +166,8 @@
   color: var(--muted-foreground);
   font-size: 11.5px;
 }
+.footer span:first-child { display: flex; align-items: center; gap: 6px; }
+.footer .cloud-mark { width: 19px; height: 19px; }
 .footer a {
   color: var(--foreground);
   text-decoration: underline;
@@ -180,9 +187,9 @@
   isolation: isolate;
   display: flex;
   align-items: center;
-  min-height: clamp(435px, 38vw, 690px);
+  min-height: clamp(440px, 40vw, 670px);
   margin: calc(-1 * var(--topbar-height)) calc(-1 * var(--library-gutter)) 0;
-  padding: calc(var(--topbar-height) + 44px) var(--library-gutter) 48px;
+  padding: calc(var(--topbar-height) + 20px) var(--library-gutter) 40px;
 }
 .feature-art, .feature-art img, .feature-art::after {
   position: absolute;
@@ -203,141 +210,178 @@
 [data-scene="3"] { --scene: url('/orbit.svg'); }
 [data-scene="4"] { --scene: url('/night-city.svg'); }
 [data-scene]:has(img:not([hidden]))::before { content: none; }
-.feature-art img { object-fit: cover; object-position: 68% 35%; }
+.feature-art img { object-fit: cover; object-position: 65% 35%; }
+.spotlight .feature-art img, .spotlight .feature-art::before { left: 15%; width: 85%; }
 .feature-art::after {
   content: '';
-  background: linear-gradient(90deg, var(--background), rgb(10 11 17 / 76%) 27%, transparent 73%),
-    linear-gradient(0deg, var(--background), transparent 42%, transparent 68%, rgb(7 9 16 / 83%));
+  background: linear-gradient(90deg, var(--background) 15%, rgb(8 14 27 / 72%) 35%, transparent 74%),
+    linear-gradient(0deg, var(--background), transparent 45%, transparent 65%, rgb(8 14 27 / 85%));
 }
-.feature-copy { width: min(55%, 780px); padding-inline-start: 0.7vw; }
-.feature-label { font: 800 11px/1.3 var(--font-sans); text-transform: uppercase; letter-spacing: 0.17em; color: var(--primary); }
-.feature-copy h2, .cover-type {
-  font-family: "Barlow Condensed", Impact, sans-serif;
-  font-weight: 800;
-  line-height: 0.94;
+.feature-copy { width: min(54%, 800px); }
+.feature-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  letter-spacing: .15em;
+  font-size: 11px;
+  font-weight: 750;
   text-transform: uppercase;
-  overflow-wrap: anywhere;
-  letter-spacing: -0.015em;
+  color: var(--primary);
+}
+.feature-label::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: 50%;
+  box-shadow: 0 0 14px var(--primary);
 }
 .feature-copy h2 {
-  margin: 12px 0 17px;
-  font-size: clamp(54px, 7.7vw, 126px);
+  margin: 14px 0 16px;
+  font-size: clamp(46px, 6.5vw, 104px);
+  line-height: 1;
+  font-weight: 750;
+  letter-spacing: -.06em;
   text-wrap: balance;
+  overflow-wrap: anywhere;
 }
-.feature-meta { flex-wrap: wrap; gap: 6px 14px; color: #e1e2e5; font-size: 14px; }
-.feature-meta strong { gap: 4px; color: white; }
-.feature-meta strong svg { color: var(--primary); }
-.feature-meta span + span::before { content: '·'; margin-right: 14px; }
+.feature-meta {
+  flex-wrap: wrap;
+  gap: 5px 16px;
+  font-size: clamp(12px, 1.05vw, 15px);
+  font-weight: 600;
+  color: #e2ecfc;
+}
+.feature-meta:empty { display: none; }
+.feature-meta strong { gap: 5px; color: var(--foreground); }
+.feature-meta svg { color: var(--rating); }
 .feature-copy p {
-  margin-top: 14px;
+  margin-top: 15px;
   max-width: 45ch;
-  font-size: clamp(14px, 1.18vw, 18px);
+  color: #d7e2f3;
+  font-size: clamp(14px, 1.15vw, 17px);
   line-height: 1.55;
-  color: #dedee2;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-.feature-action { gap: 14px; margin-top: 22px; font-size: 13px; }
-.feature-action button { height: 46px; padding: 0 23px; flex-shrink: 0; }
-.feature-action [data-slot="progress"] { width: min(26%,145px); height: 4px; background: #ffffff3d; }
-.shelf-header { justify-content: space-between; gap: 10px; margin: 12px 0 16px; }
-.shelf-header h2 { font-size: clamp(20px,2vw,28px); font-weight: 700; letter-spacing: -0.04em; }
-.feature-controls { gap: 9px; }
+.feature-action { gap: 12px; margin-top: 22px; flex-wrap: wrap; }
+.feature-action button { padding: 0 22px; }
+.feature-action .feature-details, .feature-controls button, .movie-info-close {
+  color: var(--foreground);
+  border: 1px solid rgb(255 255 255 / 25%);
+  background: rgb(15 26 45 / 67%);
+}
+.feature-action .feature-details:hover, .movie-info-close:hover { background: var(--secondary); }
+.feature-controls {
+  position: absolute;
+  right: var(--library-gutter);
+  bottom: 44px;
+  gap: 9px;
+}
+.shelf-header { justify-content: space-between; gap: 10px; margin: 5px 0 14px; }
+.shelf-header h2 { font-size: clamp(20px, 2vw, 30px); font-weight: 700; letter-spacing: -.04em; }
+.library-view-all {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--primary);
+}
+.library-view-all:hover { color: var(--foreground); }
 .movie-library-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 26px clamp(12px,1.65vw,28px);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 22px clamp(12px, 1.55vw, 28px);
+}
+.library-tile { min-width: 0; }
+.movie-library-card, .movie-library-poster {
+  display: block;
+  width: 100%;
+  border-radius: 12px;
+}
+.movie-library-poster {
+  position: relative;
+  background: var(--card);
+  overflow: hidden;
+  aspect-ratio: .69;
+  transition: box-shadow .18s ease;
+}
+.movie-library-poster img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform .25s ease;
 }
 .cover-type {
   position: absolute;
   inset: auto 0 0;
-  padding: 24% 6% 10%;
-  font-size: clamp(20px,2.6vw,45px);
+  padding: 26% 6% 14%;
+  font-size: clamp(18px, 2.1vw, 36px);
+  font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: -.045em;
   text-align: center;
   background: linear-gradient(transparent, #060910d6);
   text-shadow: 0 2px 7px #0008;
-  pointer-events: none;
+  overflow-wrap: anywhere;
 }
-.cover-progress { position: absolute; bottom: 0; left: 0; height: 4px; background: var(--primary); }
-.movie-library-card:nth-child(3n+2) .cover-type { font: italic 700 clamp(17px,2vw,32px)/1 Georgia,serif; text-transform: none; }
-.movie-library-card:nth-child(3n) .cover-type { color: #ffe39c; font-style: italic; }
-.movie-library-poster img { position: relative; }
+.movie-library-poster img:not([hidden]) + .poster-caption,
 .movie-library-poster img[hidden], .feature-art img[hidden] { display: none; }
-.movie-library .movie-library-tags > span { color: var(--muted-foreground); padding: 0; background: none; border: none; }
-.movie-library .movie-library-tags { gap: 7px; }
-.movie-library .movie-genre-badge::before { content: '·'; padding-right: 7px; }
-.movie-library .movie-library-meta { font-size: 12px; }
-.movie-library .movie-library-card h3 { font-size: 15px; margin: 10px 0 2px; }
-.movie-library-card {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  text-align: left;
-  color: var(--foreground);
-  border-radius: var(--radius-lg);
-  transition: transform 0.16s ease;
+.cover-progress {
+  position: absolute;
+  inset: auto 7% 9px;
+  height: 3px;
+  border-radius: 8px;
+  background: #ffffff55;
+  box-shadow: 0 0 4px #0009;
 }
-.movie-library-poster {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 1.08;
-  overflow: hidden;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--muted);
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
-}
-.movie-library-poster img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-}
+.cover-progress span { display: block; height: 100%; border-radius: inherit; background: var(--primary); }
 .movie-library-play {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
-  color: var(--primary-foreground);
-  background: color-mix(in oklch, var(--background) 62%, transparent);
+  background: rgb(8 14 27 / 42%);
   opacity: 0;
-  transition: opacity 0.16s ease;
+  transition: opacity .18s ease;
 }
 .movie-library-play svg {
-  padding: 13px;
-  width: 52px;
-  height: 52px;
-  border-radius: 999px;
+  width: 44px;
+  height: 44px;
+  padding: 12px;
+  border-radius: 50%;
+  color: var(--primary-foreground);
   background: var(--primary);
-  box-shadow: 0 10px 30px oklch(0 0 0 / 45%);
 }
-.movie-library-card:hover .movie-library-poster,
-.movie-library-card:focus-visible .movie-library-poster {
-  border-color: color-mix(in oklch, var(--primary) 55%, var(--border));
-  box-shadow: 0 12px 30px oklch(0 0 0 / 45%);
-}
+.movie-library-card:hover .movie-library-poster { box-shadow: 0 0 0 2px var(--primary); }
 .movie-library-card:hover .movie-library-poster img { transform: scale(1.045); }
 .movie-library-card:hover .movie-library-play,
 .movie-library-card:focus-visible .movie-library-play { opacity: 1; }
-.movie-library-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 6px; }
-
-.movie-library-card h3 {
-  margin: 10px 0 7px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.4;
+.library-card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 5px;
+  min-height: 38px;
+  text-align: left;
+  font-size: clamp(13px, 1.1vw, 16px);
+  font-weight: 650;
   color: var(--foreground);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
+.library-card-title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.library-card-title svg { flex: none; color: var(--muted-foreground); }
+.library-card-title:hover { color: var(--primary); }
+.movie-library .movie-library-tags > span { color: var(--muted-foreground); padding: 0; background: none; border: none; }
+.movie-library .movie-library-tags { gap: 7px; }
+.movie-library .movie-genre-badge::before { content: '·'; padding-right: 7px; }
 .movie-library-meta {
   display: flex;
   align-items: center;
@@ -345,7 +389,7 @@
   gap: 8px;
   min-width: 0;
   min-height: 21px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 /* Single line only: a long genre must truncate, never wrap, or the card grows
@@ -402,13 +446,51 @@
   font-variant-numeric: tabular-nums;
 }
 
+.movie-info {
+  display: block;
+  width: min(640px, calc(100vw - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  padding: 0;
+  border-radius: 20px;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: var(--shadow-panel);
+}
+.movie-info-banner { position: relative; isolation: isolate; height: clamp(120px, 32dvh, 280px); }
+.movie-info-banner .feature-art::after { background: linear-gradient(transparent 38%, var(--card)); }
+.movie-info-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.movie-info-close:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.movie-info-body {
+  display: grid;
+  gap: 15px;
+  padding: 0 clamp(18px, 4vw, 32px) 26px;
+  overflow-wrap: anywhere;
+}
+.movie-info [data-slot="dialog-title"] { font-size: clamp(26px, 4vw, 40px); line-height: 1.1; letter-spacing: -.04em; }
+.movie-info [data-slot="dialog-description"] { font-size: 15px; line-height: 1.6; }
+.movie-info-resume { color: var(--muted-foreground); font-size: 13px; }
+.movie-info-resume [data-slot="progress"] { height: 4px; margin-top: 8px; }
+.movie-info-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 5px; }
+.movie-info-actions button { border-radius: 999px; min-height: 44px; padding: 0 17px; }
+
 /* Loading placeholders mirror the real card geometry so the grid does not
    reflow when the first SSE snapshot lands. */
 .movie-library-skeleton { display: block; }
 .movie-library-skeleton-poster {
   width: 100%;
-  aspect-ratio: 1.08;
-  border-radius: var(--radius-md);
+  aspect-ratio: .69;
+  border-radius: 12px;
 }
 .movie-library-skeleton-line {
   height: 13px;
@@ -427,26 +509,27 @@
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 14px;
+  align-items: center;
+  gap: 18px;
   width: 100%;
-  max-width: 430px;
-  margin: 34px 0 0;
-  padding: 28px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-lg);
-  background: color-mix(in oklch, var(--card) 45%, transparent);
-  text-align: left;
+  max-width: 470px;
+  margin: clamp(28px, 9vh, 120px) auto;
+  padding: 36px 22px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface-gradient);
+  text-align: center;
 }
-.movie-library-empty [data-slot="empty-header"] { align-items: flex-start; gap: 7px; }
-.movie-library-empty [data-slot="empty-media"] { margin-bottom: 2px; }
+.movie-library-empty [data-slot="empty-header"] { gap: 7px; }
+.movie-library-empty [data-slot="empty-media"] { color: var(--primary); margin-bottom: 5px; }
+.movie-library-empty button { min-height: 44px; padding: 0 18px; border-radius: 999px; }
 .movie-library-empty [data-slot="empty-title"] {
-  font-size: 15px;
-  font-weight: 650;
+  font-size: 22px;
+  font-weight: 700;
   line-height: 1.3;
 }
 .movie-library-empty [data-slot="empty-description"] {
-  font-size: 12.5px;
+  font-size: 14px;
   line-height: 1.65;
   color: var(--muted-foreground);
 }
@@ -486,13 +569,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 34px;
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: 50%;
   background: var(--card);
   color: var(--muted-foreground);
   font-size: 12px;
@@ -533,55 +616,66 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 24px;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.downloader-heading .page-title,
+.downloader-heading h1 { margin: 0; }
+.cleanup-button {
+  flex: 0 0 auto;
+  gap: 7px;
+  height: 38px;
+  padding: 0 15px;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .downloader-stats {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 11px;
-  margin: 0 0 16px;
+  gap: 16px;
+  padding-block: 18px;
+  margin-bottom: 24px;
+  border-block: 1px solid var(--border);
 }
-/* The Card primitive ships `flex flex-col`, which turned these into tall
-   centred stacks: icon above a centred label/value, 118px instead of 73px.
-   This rule is authored for a compact horizontal chip, so state the row
-   direction explicitly rather than relying on the primitive's default. */
 .stat {
+  position: relative;
+  overflow: visible;
   display: flex;
   flex-direction: row;
-  align-items: center;
-  gap: 11px;
-  padding: 14px;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0;
   min-width: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
-/* One accent for the icon chips, not five: a row of differently coloured
-   chips reads like a 2013 dashboard. */
-.stat-icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 34px;
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-md);
-  background: color-mix(in oklch, var(--primary) 13%, transparent);
-  color: var(--primary);
-}
-.stat > div:last-child { min-width: 0; }
+.stat-icon { color: var(--primary); margin-top: 1px; }
 .stat span {
   display: block;
   margin-bottom: 3px;
-  font-size: 10.5px;
+  font-size: 13px;
   color: var(--muted-foreground);
-  white-space: nowrap;
 }
 .stat strong {
   display: block;
-  font-size: 19px;
+  font-size: clamp(19px, 2.1vw, 26px);
   font-weight: 650;
   letter-spacing: -0.5px;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+.storage-usage {
+  position: absolute;
+  left: 25px;
+  bottom: -7px;
+  width: min(130px, calc(100% - 25px));
+  height: 3px;
+  background: var(--muted);
 }
 
 /* Built on the shadcn Alert grid: icon column + title/description column. */
@@ -638,49 +732,31 @@
 
 .downloader-magnet-panel { margin-bottom: 30px; }
 .magnet-form {
-  padding: 17px 20px 16px;
+  padding: 20px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: 13px;
   background: var(--card);
 }
 .magnet-panel-heading {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 10px;
   margin-bottom: 14px;
 }
 .magnet-panel-heading h2 {
-  margin: 0 0 5px;
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.2px;
-}
-.magnet-panel-heading p {
   margin: 0;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--muted-foreground);
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.3px;
 }
 .magnet-media-hint {
-  flex: 0 0 auto;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.2px;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--muted-foreground);
-  background: var(--muted);
-  border-color: var(--border);
-  white-space: nowrap;
-}
-
-.magnet-form > label {
-  display: block;
-  margin-bottom: 8px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.9px;
-  text-transform: uppercase;
-  color: var(--muted-foreground);
+  border: 0;
+  padding: 0;
 }
 /* The textarea is user-resizable, and `align-items: stretch` made the button
    grow with it, so dragging the field turned "Add download" into a tall slab.
@@ -691,11 +767,11 @@
   min-width: 0;
   min-height: 42px;
   max-height: 130px;
-  padding-top: 11px;
-  padding-bottom: 11px;
+  padding: 10px 16px;
+  background: var(--background);
+  border-radius: 20px;
   resize: vertical;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 14px;
   line-height: 1.5;
 }
 .magnet-add-button {
@@ -711,7 +787,7 @@
   align-items: flex-start;
   gap: 6px;
   margin: 11px 0 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
   color: var(--muted-foreground);
 }
@@ -727,132 +803,70 @@
   flex-wrap: wrap;
   margin-bottom: 14px;
 }
-/* Clean up sits to the left of the filter toggles, as one right-hand group. */
-.download-queue-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  flex: 0 0 auto;
-}
-.cleanup-button {
-  flex: 0 0 auto;
-  gap: 7px;
-  height: 30px;
-  padding: 0 11px;
-  font-size: 11.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: color-mix(in oklch, var(--destructive) 84%, var(--foreground));
-}
-.cleanup-button:hover:not(:disabled) {
-  border-color: color-mix(in oklch, var(--destructive) 42%, var(--border));
-  background: color-mix(in oklch, var(--destructive) 10%, transparent);
-}
-.download-queue-heading { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .download-queue-heading h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 23px;
   font-weight: 650;
-  letter-spacing: -0.3px;
+  letter-spacing: -0.5px;
 }
 .download-queue-heading h2 span {
-  display: inline-grid;
-  place-items: center;
-  min-width: 22px;
-  height: 21px;
   margin-left: 4px;
-  padding: 0 6px;
-  border-radius: var(--radius-sm);
-  background: var(--muted);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
-.download-queue-heading p { margin: 0; font-size: 11.5px; color: var(--muted-foreground); }
-
-.download-queue-filters {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--muted);
-}
-/* shadcn Toggle: aria-pressed drives the selected look, so the filter state is
-   exposed to assistive tech without a separate aria-pressed attribute. */
+.download-queue-filters { display: inline-flex; gap: 4px; }
 .download-queue-filters [data-slot="toggle"] {
-  height: 28px;
+  height: 36px;
   min-width: 0;
-  padding: 0 12px;
+  padding: 0 14px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   background: transparent;
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
   transition: background-color 0.14s ease, color 0.14s ease;
 }
-.download-queue-filters [data-slot="toggle"]:hover { color: var(--foreground); }
+.download-queue-filters [data-slot="toggle"]:hover { color: var(--foreground); background: var(--muted); }
 .download-queue-filters [data-slot="toggle"][aria-pressed="true"] {
-  background: var(--card);
-  color: var(--foreground);
-  box-shadow: 0 1px 3px oklch(0 0 0 / 35%);
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 .download-queue-filters [data-slot="toggle"]:focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
-.queue-list { display: grid; gap: 8px; }
-/* Rows used to vary by ~2.75px depending on whether they carried a progress
-   bar, a metadata note or nothing (100 / 101.25 / 102.75). The poster column
-   is a fixed 74px; pinning the info column to the same height makes every row
-   resolve to exactly 100px (74 + 12*2 padding + 1px borders). */
+.queue-list { display: grid; grid-template-columns: minmax(0, 1fr); }
 .queue-item {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 15px;
   min-width: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--card);
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  padding: 13px 0;
+  border-top: 1px solid var(--border);
 }
-
-.queue-item:hover { border-color: color-mix(in oklch, var(--border), var(--foreground) 16%); }
 .queue-item.download-rejected {
-  border-color: color-mix(in oklch, var(--destructive) 38%, var(--border));
-  background: color-mix(in oklch, var(--destructive) 5%, var(--card));
+  background: linear-gradient(90deg, color-mix(in oklch, var(--destructive) 7%, transparent), transparent);
 }
-/* A finished download is stated by the card itself, so the row no longer
-   carries a "Completed" badge repeating what the tint already says. */
 .queue-item.download-completed {
-  border-color: color-mix(in oklch, var(--success) 32%, var(--border));
-  background: color-mix(in oklch, var(--success) 6%, var(--card));
-}
-.queue-item.download-completed:hover {
-  border-color: color-mix(in oklch, var(--success) 48%, var(--border));
+  background: linear-gradient(90deg, color-mix(in oklch, var(--success) 5%, transparent), transparent);
 }
 .queue-art {
-  flex: 0 0 52px;
-  width: 52px;
-  height: 74px;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 56px;
   display: grid;
   place-items: center;
   overflow: hidden;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
+  border-radius: 6px;
   background: var(--muted);
   color: var(--muted-foreground);
 }
 .queue-art img { width: 100%; height: 100%; object-fit: cover; }
-/* 78px is the tallest natural content (heading 22 + 7 + file info 21 + 11 +
-   progress 15.75 = 76.75). Pinning it makes every row exactly 104px tall
-   (78 + 12*2 padding + 1*2 borders) regardless of status. */
-.queue-info { flex: 1; min-width: 0; min-height: 78px; display: flex; flex-direction: column; justify-content: center; }
+.queue-info { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
 .queue-item-heading {
   display: flex;
   align-items: center;
@@ -863,7 +877,7 @@
   flex: 0 1 auto;
   min-width: 0;
   margin: 0;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--foreground);
   white-space: nowrap;
@@ -874,7 +888,7 @@
   flex: 0 0 auto;
   padding: 3px 7px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   background: var(--muted);
   color: var(--muted-foreground);
   font-size: 10px;
@@ -882,11 +896,6 @@
   line-height: 1.4;
   text-transform: capitalize;
   white-space: nowrap;
-}
-.status-pill.complete {
-  border-color: color-mix(in oklch, var(--success) 34%, transparent);
-  background: color-mix(in oklch, var(--success) 12%, transparent);
-  color: var(--success);
 }
 .status-pill.rejected {
   border-color: color-mix(in oklch, var(--destructive) 40%, transparent);
@@ -898,7 +907,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -906,14 +915,29 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-left: 4px;
+  margin-top: 5px;
   color: var(--success);
+  font-size: 13px;
 }
 .queue-progress {
   display: flex;
   align-items: center;
   gap: 11px;
-  margin-top: 11px;
+  margin-top: 6px;
+}
+@media (min-width: 901px) {
+  .queue-info:has(.queue-ready, .queue-progress) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(135px, 25%);
+    align-items: center;
+    column-gap: 25px;
+  }
+  .queue-info .queue-ready,
+  .queue-info .queue-progress {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    margin: 0;
+  }
 }
 /* shadcn Progress: the indicator is translated, not width-animated, so the
    browser can composite it without a layout pass on every SSE tick. */
@@ -929,19 +953,20 @@
 .queue-progress > span {
   flex: 0 0 46px;
   text-align: right;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
-.queue-processing { margin: 8px 0 0; font-size: 11.5px; color: var(--muted-foreground); }
+.queue-processing { margin: 8px 0 0; font-size: 12.5px; color: var(--muted-foreground); }
 .torrent-rejection {
   display: flex;
   align-items: flex-start;
   gap: 7px;
   margin: 6px 0 0;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 500;
   line-height: 1.55;
+  overflow-wrap: anywhere;
   color: color-mix(in oklch, var(--destructive), var(--foreground) 20%);
 }
 .torrent-rejection svg { flex: 0 0 auto; margin-top: 1px; }
@@ -954,19 +979,19 @@
 }
 .queue-watch-button { gap: 6px; }
 .queue-watch-button span,
-.queue-files-button span { font-size: 11.5px; font-weight: 600; }
+.queue-files-button span { font-size: 12.5px; font-weight: 600; }
 .queue-files-button { gap: 6px; }
 
 /* Compact icon actions in the queue (pause/resume, copy magnet, remove). */
 .queue-icon-button {
   display: inline-grid;
   place-items: center;
-  flex: 0 0 32px;
-  width: 32px;
-  height: 32px;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: 50%;
   background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
@@ -1005,47 +1030,53 @@
 
 /* ----------------------------------------------------------------- settings */
 
-.settings-page { max-width: 940px; width: 100%; margin: 0 auto; }
-/* The shadcn Card only pads vertically; these panels need a horizontal inset
-   so the icon chip and inputs don't touch the rounded border. */
-.settings-panel {
-  gap: 0;
-  padding: 20px 22px;
+.settings-page {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 16px;
 }
-.settings-panel + .settings-panel { margin-top: 18px; }
-
+.settings-page .page-title {
+  grid-column: 1 / -1;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.settings-panel {
+  min-width: 0;
+  gap: 0;
+  padding: 22px;
+  border-radius: 13px;
+  overflow-wrap: anywhere;
+  box-shadow: none;
+}
 .settings-panel-header {
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
 }
 .settings-panel-icon {
   display: grid;
   place-items: center;
-  flex: 0 0 42px;
-  width: 42px;
-  height: 42px;
-  border-radius: var(--radius-md);
-  background: color-mix(in oklch, var(--primary) 14%, transparent);
   color: var(--primary);
 }
-.update-settings-panel .settings-panel-icon {
-  background: color-mix(in oklch, var(--info) 14%, transparent);
-  color: var(--info);
-}
-.settings-panel-intro { flex: 1; min-width: 0; }
+.settings-panel-intro { display: contents; }
 .settings-panel-intro h2 {
-  margin: 0 0 6px;
-  font-size: 16px;
+  margin: 0;
+  font-size: 20px;
   font-weight: 650;
-  letter-spacing: -0.2px;
+  letter-spacing: -0.5px;
 }
 .settings-panel-intro p {
+  grid-column: 1 / -1;
+  grid-row: 2;
   margin: 0;
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.55;
   color: var(--muted-foreground);
 }
+.settings-panel-header .integration-status { grid-column: 3; grid-row: 1; }
 
 /* Status chips are the shadcn Badge primitive; only the pill geometry and the
    semantic tint are re-specified here so the Badge base class stays intact. */
@@ -1073,19 +1104,19 @@
   color: var(--warning);
 }
 
-.settings-form { margin-top: 22px; }
+.settings-form { margin-top: 18px; }
 .settings-form label {
   display: block;
   margin-bottom: 8px;
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--foreground);
 }
-.settings-form input { font-family: var(--font-mono); font-size: 12px; height: 40px; }
+.settings-form input { background: var(--background); font-size: 14px; height: 42px; }
 .settings-hint,
 .settings-help {
   margin: 11px 0 0;
-  font-size: 11.5px;
+  font-size: 13px;
   line-height: 1.65;
   color: var(--muted-foreground);
 }
@@ -1107,25 +1138,26 @@
 .settings-remove { gap: 7px; }
 .tmdb-settings-button { flex: 0 0 auto; gap: 6px; }
 
-.settings-info {
+.settings-info,
+.update-versions > div {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 20px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--muted);
-  font-size: 12px;
+  padding-block: 13px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
   color: var(--muted-foreground);
 }
-.settings-info strong {
+.settings-info, .update-versions { margin-top: 8px; }
+.settings-info strong,
+.update-versions strong {
+  min-width: 0;
   color: var(--foreground);
-  font-family: var(--font-mono);
-  font-size: 12px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
+.settings-info strong { font-family: var(--font-mono); font-size: 13px; }
 
 /* shadcn Alert (grid: icon column + text column), tinted with the warning token. */
 .settings-warning {
@@ -1134,36 +1166,14 @@
   padding: 0;
   border: 0;
   background: transparent;
-  font-size: 11.5px;
+  font-size: 13px;
   line-height: 1.65;
   color: color-mix(in oklch, var(--warning), var(--foreground) 14%);
 }
 .settings-warning [data-slot="alert-description"] {
-  font-size: 11.5px;
+  font-size: 13px;
   line-height: 1.65;
   color: inherit;
-}
-
-.update-versions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin: 20px 0 14px;
-}
-.update-versions > div {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--muted);
-}
-.update-versions span { font-size: 11px; color: var(--muted-foreground); }
-.update-versions strong {
-  font-size: 15px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
 }
 
 .update-progress {
@@ -1205,11 +1215,6 @@
 
 /* ---------------------------------------------------------- active sessions */
 
-.sessions-settings-panel .settings-panel-icon {
-  background: color-mix(in oklch, var(--info) 14%, transparent);
-  color: var(--info);
-}
-
 .session-list {
   display: grid;
   gap: 8px;
@@ -1218,12 +1223,12 @@
 .session-item {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
-  padding: 12px 14px;
+  padding: 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--muted);
+  border-radius: 10px;
+  background: transparent;
   transition: border-color 0.15s ease;
 }
 .session-item.current {
@@ -1338,12 +1343,8 @@
   line-height: 1.6;
 }
 
-/* --------------------------------------------------------------- theatre */
-
-/* NO backdrop-filter here. This element is the ancestor of the <video>, and a
-   blur on an ancestor forces the compositor to re-blur the whole backdrop on
-   every video frame — the single largest UI cost on the playback path. The
-   opaque scrim alone reads identically because the backdrop is 84% black. */
+/* Orbit player. Avoid blur and paint containment around the video. The track
+   menus render in a separate portal above the full-screen player. */
 .cinema-player-backdrop {
   position: fixed;
   inset: 0;
@@ -1351,38 +1352,76 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
-  overflow-y: auto;
-  background: oklch(0 0 0 / 92%);
-  /* No paint containment. It creates a containing block that clips everything
-     painted outside this element, and the subtitle Select portals its menu into
-     <body> at z-index 50 while this backdrop sits at 55, so the menu rendered at
-     a valid 144x260 position and never painted. The backdrop is 92% opaque and
-     covers the viewport, so containment bought no visible fidelity. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--background);
 }
 .cinema-player-modal {
-  width: min(1080px, 96vw);
-  max-height: min(94dvh, 900px);
+  --player-inset: clamp(16px, 3.6vw, 54px);
+  width: min(100%, 1520px);
+  max-height: 100%;
+  overscroll-behavior: contain;
   overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  background: var(--popover);
-  box-shadow: 0 32px 90px oklch(0 0 0 / 70%);
+  padding-inline: var(--player-inset);
 }
 .cinema-player-heading {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto minmax(0,1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--border);
+  gap: 12px 16px;
+  padding: 16px 0;
 }
+.cinema-player-heading .cloud-mark {
+  color: var(--primary);
+  width: 28px;
+  height: 28px;
+}
+.cinema-player-heading .cinema-player-close,
+.engine-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  background: var(--card);
+}
+.engine-toggle {
+  padding-inline: 15px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.engine-toggle[aria-expanded="true"],
+.engine-toggle:hover,
+.cinema-player-heading .cinema-player-close:hover {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 48%, var(--border));
+}
+.cinema-player-hint:not([hidden]) {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  align-items: center;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  padding: 12px 16px;
+  background: var(--card);
+  border-radius: var(--radius-md);
+}
+.cinema-player-hint span:first-child { color: var(--primary); }
 .player-title-group { min-width: 0; }
 .player-title-group h2 {
-  margin: 0 0 5px;
-  font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -0.2px;
+  margin: 0;
+  font-size: clamp(19px, 1.55vw, 25px);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -.035em;
   color: var(--foreground);
   white-space: nowrap;
   overflow: hidden;
@@ -1392,260 +1431,280 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  margin: 0;
+  margin: 4px 0 0;
   font-size: 12px;
+  white-space: nowrap;
   color: var(--muted-foreground);
 }
-.player-title-group p svg { color: var(--rating); }
-
+.player-title-group p svg { color: var(--rating); flex: none; }
+.player-title-group .movie-library-tags { min-width: 0; overflow: hidden; display: flex; gap: 10px; }
+.player-title-group .movie-library-tags > span {
+  border: 0;
+  padding: 0;
+  color: inherit;
+  background: none;
+  font-size: inherit;
+  line-height: 1.25;
+}
+.player-title-group .movie-year-badge { flex: none; }
+.player-title-group .movie-genre-badge { overflow: hidden; text-overflow: ellipsis; }
 .cinema-video-frame {
   position: relative;
   line-height: 0;
+  border-radius: 13px;
+  overflow: hidden;
   background: #000;
 }
 .cinema-video {
   display: block;
   width: 100%;
   height: auto;
-  max-height: calc(94dvh - 172px);
+  max-height: calc(100vh - 192px);
+  max-height: calc(100dvh - 192px);
   aspect-ratio: 16 / 9;
   object-fit: contain;
+  accent-color: var(--primary);
   background: #000;
 }
-
-.cinema-player-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 12px 20px;
-  border-top: 1px solid var(--border);
-}
-.cinema-player-hint {
-  display: flex;
-  flex-wrap: wrap;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
+.cinema-video:fullscreen { width: 100%; height: 100%; max-height: none; }
+.cinema-player-toolbar { padding: 16px 0 20px; }
+.cinema-no-audio {
+  margin: 0 0 10px;
   color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
+  font-size: 13px;
 }
-.engine-toggle {
-  color: var(--foreground);
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  min-height: 28px;
-}
-.engine-stats {
-  flex: 1 0 100%;
-  max-width: 36em;
-  line-height: 1.7;
-}
-.player-toolbar-sep { color: var(--border); }
 .cinema-player-actions {
+  --toolbar-control-height: 40px;
+  --toolbar-control-font: 13px;
+  --toolbar-control-pad: 0 14px;
   display: flex;
-  align-items: center;
+  align-items: end;
   flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 7px;
-  margin-left: auto;
+  gap: 12px;
   min-width: 0;
-  max-width: 100%;
 }
-
-/* A YTS release ships a subtitle for every language it carries — 31 in a real
-   one. As chips that was a wall of buttons, first as a 1.9k px strip inside a
-   440 px box (28 tracks past the right edge) and then, once it wrapped, as five
-   rows of buttons that dwarfed the video. One dropdown holds all of them in a
-   single control, with "None" first, which is also the default: captions are
-   off until the viewer asks for a language. */
-/* One control size for the whole toolbar. The dropdown and the two buttons used
-   to disagree: 34px/11.5px against 28px/12.8px, which read as three different
-   button families side by side. These three custom properties are the single
-   source of truth so a new toolbar control cannot drift. */
-/* Sizes shared by every control in the toolbar. */
-.cinema-player-actions {
-  --toolbar-control-height: 30px;
-  --toolbar-control-font: 11.5px;
-  --toolbar-control-pad: 0 10px;
+.cinema-field {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 5px;
+  flex: 1 1 130px;
+  min-width: 0;
 }
-/* The caption trigger sets its own horizontal inset (11px, 10px on a phone)
-   because it must line up its icon and chevron with the two buttons; it still
-   takes the height and type size from the tokens above. */
+.cinema-field > span {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted-foreground);
+}
+.cinema-quality,
 :is(.cinema-caption-select,.cinema-audio-select) {
-  flex: 0 0 auto;
-  max-width: 190px;
+  display: flex;
+  width: 100%;
+  min-width: 0;
   height: var(--toolbar-control-height);
-  gap: 6px;
-  /* The shadcn size="sm" trigger ships pr-2 pl-2.5 (8px / 10px). With the
-     label sitting against that 10px edge the control read as cramped, so both
-     sides get one even 11px inset, which also lines the chevron up with the
-     Download and Fullscreen buttons beside it. */
-  padding-block: 0;
-  padding-inline: 11px;
+  gap: 8px;
+  padding: 0 11px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--muted);
-  color: var(--muted-foreground);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--foreground);
   font-size: var(--toolbar-control-font);
   font-weight: 600;
   cursor: pointer;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
-/* The whole trigger is a button, so hover must read on the control itself: the
-   label, the icon AND the chevron all lift, the fill and border reply, and the
-   open state stays lit while the menu is on screen. Previously only the label
-   changed colour, which barely registered next to the two buttons beside it. */
+.cinema-quality {
+  display: block;
+  text-overflow: ellipsis;
+}
+.cinema-quality:hover,
 :is(.cinema-caption-select,.cinema-audio-select):hover,
 :is(.cinema-caption-select,.cinema-audio-select)[data-state="open"] {
-  border-color: color-mix(in oklch, var(--border), var(--foreground) 18%);
+  border-color: color-mix(in srgb, var(--primary) 48%, var(--border));
   background: var(--accent);
-  color: var(--foreground);
 }
-:is(.cinema-caption-select,.cinema-audio-select) svg { color: inherit; }
-/* The label + icon group. As a block it can shrink (min-width: 0), so a long
-   language name ellipsizes inside it instead of pushing the chevron, while the
-   trigger's own justify-between keeps the icon at the left edge and the
-   chevron at the right one. */
 .cinema-caption-face {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
   overflow: hidden;
 }
+.cinema-caption-face svg { color: var(--primary); flex: none; }
 :is(.cinema-caption-select,.cinema-audio-select) [data-slot="select-value"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Long language lists need to scroll inside the popover, not run off screen.
-   z-index is raised past the theater backdrop (55): the menu is portaled into
-   <body>, so it is a sibling of the backdrop, not a child, and the shadcn
-   default of 50 would put it underneath. */
-/* Height is deliberately NOT capped here any more. A fixed 260px showed 7.5
-   rows of 33px — a real language name cut through the middle, with empty
-   popover under it — and left half the screen unused when the picker opens
-   upward into a tall window. The shared select-content already caps itself at
-   --bits-select-content-available-height, which bits-ui measures against the
-   viewport (minus its padding) on whichever side the menu opens, so the list
-   now fills the room it actually has. */
-/* The menu is the one place with 30+ entries, so its rows get their own inset
-   instead of the shadcn default: a highlighted row used to run the full width
-   and right up to the rounded corners, and the text sat 6px from the left
-   edge. The container now insets every row by 4px and the rows carry their own
-   rounded highlight, so both the text and the hover state clear the edge. */
 .cinema-caption-menu {
   z-index: 60;
-  padding: 4px;
+  padding: 5px;
+  max-width: min(32rem, calc(100vw - 20px));
+  color: var(--foreground);
+  background: var(--card);
+  border-radius: 12px;
 }
 .cinema-caption-menu [data-slot="select-item"] {
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  font-size: 12.5px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1.35;
+  overflow-wrap: anywhere;
   transition: background-color 0.1s ease, color 0.1s ease;
 }
-/* A selected language keeps the brand accent, so "which one is on" is visible
-   at a glance instead of only through the 16px check mark. The highlight still
-   wins on hover, so the pointer always has a clear target. */
 .cinema-caption-menu [data-slot="select-item"][data-selected] {
   color: var(--primary);
-  font-weight: 600;
+  font-weight: 700;
 }
 .cinema-caption-menu [data-slot="select-item"][data-highlighted] {
   background: var(--accent);
   color: var(--accent-foreground);
 }
-/* The Download and Fullscreen buttons are shadcn Button components, whose
-   own size classes would otherwise win: pin them to the same tokens. */
 .cinema-player-actions .cinema-download-button,
 .cinema-player-actions .cinema-stream-button,
 .cinema-player-actions .cinema-fullscreen-button {
   flex: 0 0 auto;
   height: var(--toolbar-control-height);
   font-size: var(--toolbar-control-font);
-  font-weight: 600;
+  font-weight: 650;
   padding: var(--toolbar-control-pad);
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
   white-space: nowrap;
 }
-.cinema-download-button, .cinema-fullscreen-button { margin-left: 3px; }
-.cinema-player-actions button:focus-visible,
-:is(.cinema-caption-select,.cinema-audio-select):focus-visible {
+.cinema-player-actions .cinema-fullscreen-button,
+.cinema-player-actions .cinema-stream-button {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: transparent;
+}
+.cinema-player-actions:has(.cinema-stream-button) .cinema-fullscreen-button {
+  background: var(--card);
+  color: var(--foreground);
+  border-color: var(--border);
+}
+.cinema-player-actions button:hover { border-color: var(--primary); }
+.cinema-player-actions :is(.cinema-fullscreen-button,.cinema-stream-button):hover {
+  background: color-mix(in srgb, var(--primary) 84%, var(--foreground));
+  color: var(--primary-foreground);
+}
+.cinema-player-modal :is(button,select):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-
-.cinema-player-tv .cinema-player-modal {
-  width: min(1480px, 94vw);
-  max-height: 94vh;
-  max-height: 94dvh;
-}
+.cinema-player-tv .cinema-player-modal { width: min(100%, 1660px); }
 .cinema-player-tv .player-title-group h2 { font-size: clamp(22px, 2vw, 30px); }
 .cinema-player-tv .cinema-video {
-  max-height: calc(94vh - 224px);
-  max-height: calc(94dvh - 224px);
+  max-height: calc(100vh - 224px);
+  max-height: calc(100dvh - 224px);
 }
-.cinema-player-tv .cinema-player-close { width: 44px; height: 44px; }
 .cinema-player-tv .cinema-player-actions {
-  --toolbar-control-height: 44px;
+  --toolbar-control-height: 48px;
   --toolbar-control-font: 16px;
   --toolbar-control-pad: 0 14px;
 }
-.cinema-player-tv :is(.cinema-caption-select,.cinema-audio-select) { max-width: 240px; }
-.cinema-player-tv .cinema-player-hint,
-.cinema-player-tv :is(button,input,video):focus,
+.cinema-player-tv :is(.cinema-field > span,.engine-toggle,.cinema-player-hint) { font-size: 16px; }
+.cinema-player-tv :is(button,input,select,video):focus,
 .cinema-track-menu-tv [data-slot="select-item"]:focus {
   outline: 3px solid var(--foreground);
   outline-offset: 2px;
 }
+.cinema-player-tv .cinema-player-actions { gap: 14px; }
 .cinema-track-menu-tv [data-slot="select-item"] { min-height: 44px; font-size: 16px; }
-
 .player-error {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0;
-  padding: 11px 20px;
-  background: color-mix(in oklch, var(--destructive) 14%, transparent);
-  color: color-mix(in oklch, var(--destructive), var(--foreground) 30%);
-  font-size: 12px;
+  margin: 12px 0 0;
+  padding: 11px 16px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--destructive) 14%, transparent);
+  color: color-mix(in srgb, var(--destructive), var(--foreground) 30%);
+  font-size: 13px;
 }
-
+.player-error svg { flex: none; }
 .cinema-player-unavailable {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 11px;
+  gap: 12px;
   min-height: 280px;
   padding: 36px 22px;
-  background: oklch(0 0 0 / 30%);
+  border-radius: 13px;
+  background: var(--card);
   color: var(--muted-foreground);
   text-align: center;
 }
+.cinema-player-unavailable svg { color: var(--primary); }
 .cinema-player-unavailable h3 {
   margin: 2px 0 0;
-  font-size: 16px;
-  font-weight: 650;
+  font-size: 21px;
+  font-weight: 700;
   color: var(--foreground);
 }
 .cinema-player-unavailable p {
   max-width: 460px;
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.65;
-  color: var(--muted-foreground);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .cinema-player-actions { --toolbar-control-height: 44px; }
+  .cinema-caption-menu [data-slot="select-item"] { min-height: 44px; }
 }
 
-/* ------------------------------------------------------------ file inspector */
+/* ------------------------------------------------------ downloads & dialogs */
 
-/* The shadcn Dialog overlay is the backdrop now. Keep it cheap: a blur here
-   would sit over the whole app and cost a full-viewport composite. */
-[data-slot="dialog-overlay"] { backdrop-filter: none; }
+[data-slot="dialog-overlay"],
+[data-slot="alert-dialog-overlay"] {
+  background: color-mix(in oklch, var(--background) 82%, transparent);
+  backdrop-filter: none;
+}
+[data-slot="alert-dialog-content"],
+.magnet-dialog,
+.file-inspector {
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--card);
+  box-shadow: 0 24px 80px rgb(0 0 0 / 55%);
+}
+[data-slot="alert-dialog-content"],
+.magnet-dialog {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: min(440px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 22px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+[data-slot="alert-dialog-header"],
+.magnet-dialog [data-slot="dialog-header"] { text-align: left; }
+[data-slot="alert-dialog-title"],
+.magnet-dialog [data-slot="dialog-title"] {
+  font-size: 20px;
+  letter-spacing: -0.45px;
+  font-weight: 650;
+}
+[data-slot="alert-dialog-footer"],
+.magnet-dialog [data-slot="dialog-footer"] {
+  margin: 0;
+  border: 0;
+  padding: 4px 0 0;
+  background: transparent;
+  flex-wrap: wrap;
+}
+[data-slot="alert-dialog-footer"] button,
+.magnet-dialog [data-slot="dialog-footer"] button {
+  height: auto;
+  min-height: 40px;
+  white-space: normal;
+  border-radius: 999px;
+}
 /* Overrides the shadcn dialog defaults (sm:max-w-sm, grid, p-4) so the file
    inspector can use the full width it needs for long torrent paths. */
 .file-inspector {
@@ -1657,10 +1716,6 @@
   max-height: 88dvh;
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  background: var(--popover);
-  box-shadow: 0 30px 100px oklch(0 0 0 / 70%);
 }
 .file-inspector-header {
   display: flex;
@@ -1672,16 +1727,16 @@
   border-bottom: 1px solid var(--border);
 }
 .file-inspector-heading { min-width: 0; }
-.file-inspector-heading h2 { margin: 0 0 4px; font-size: 16px; font-weight: 650; }
+.file-inspector-heading h2 { margin: 0 0 4px; font-size: 19px; letter-spacing: -0.4px; font-weight: 650; }
 .file-inspector-heading p {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted-foreground);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.file-inspector-close { flex: 0 0 auto; }
+.file-inspector-close { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%; }
 .file-inspector-alert {
   display: flex;
   align-items: center;
@@ -1690,7 +1745,7 @@
   border-bottom: 1px solid color-mix(in oklch, var(--destructive) 30%, var(--border));
   background: color-mix(in oklch, var(--destructive) 10%, transparent);
   color: color-mix(in oklch, var(--destructive), var(--foreground) 25%);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
 }
 .file-inspector-alert svg { flex: 0 0 auto; }
@@ -1702,7 +1757,7 @@
   padding: 11px 20px;
   border-bottom: 1px solid var(--border);
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: 13px;
 }
 /* ScrollArea.Root owns the scrolling now; the viewport gets the max height so
    the inner <div role="list"> can stay a plain semantic container. */
@@ -1715,7 +1770,7 @@
   gap: 12px;
   padding: 11px 20px;
   border-bottom: 1px solid color-mix(in oklch, var(--border) 60%, transparent);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.45;
 }
 .file-inspector-item:last-child { border-bottom: 0; }
@@ -1738,7 +1793,7 @@
   height: auto;
   padding: 5px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   background: var(--muted);
   color: var(--muted-foreground);
   font-size: 10px;
@@ -1754,7 +1809,7 @@
 .file-inspector-summary-badge {
   height: auto;
   padding: 3px 8px;
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   font-size: 10px;
   font-weight: 650;
   white-space: nowrap;
@@ -1772,7 +1827,7 @@
   text-align: center;
   color: var(--muted-foreground);
 }
-.file-inspector-empty p { max-width: 500px; margin: 0; font-size: 12px; line-height: 1.6; }
+.file-inspector-empty p { max-width: 500px; margin: 0; font-size: 13px; line-height: 1.6; }
 .file-inspector-note {
   margin: 0;
   padding: 11px 20px;
@@ -1787,13 +1842,14 @@
    auto-selected magnet field and an explicit retry. */
 
 .magnet-dialog { max-width: min(560px, calc(100vw - 32px)); }
-.magnet-dialog [data-slot="label"] { margin-top: 4px; font-size: 11.5px; font-weight: 600; }
+.magnet-dialog [data-slot="label"] { margin-top: 4px; font-size: 13px; font-weight: 600; }
 .magnet-copy-field {
   height: auto;
   min-height: 44px;
   padding: 10px 12px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 13px;
+  background: var(--background);
   line-height: 1.5;
   overflow-wrap: anywhere;
   text-overflow: clip;
@@ -1805,32 +1861,62 @@
 
 .auth-screen {
   display: grid;
+  grid-template-columns: minmax(0,1fr);
   place-items: center;
   min-height: 100dvh;
   padding: 24px 16px;
-  background:
-    radial-gradient(circle at 50% 0%, color-mix(in oklch, var(--primary) 12%, transparent), transparent 55%),
-    var(--background);
+  background: linear-gradient(#080e1b33, #080e1b99), var(--background) url('/orbit.svg') center/cover;
 }
-.auth-screen.auth-minimal { padding: 24px 16px; }
+.auth-loading {
+  background: var(--background);
+  align-content: center;
+  gap: 12px;
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+.auth-minimal { padding-top: max(76px, env(safe-area-inset-top)); }
+.auth-corner { position: absolute; top: 22px; left: var(--library-gutter); }
+.auth-compact > .cloud-mark { margin: 0 auto 12px; width: 48px; height: 48px; }
+.auth-compact h1 { font-size: 29px; line-height: 1.25; font-weight: 750; letter-spacing: -1px; }
+.auth-compact p { font-size: 14px; color: var(--muted-foreground); margin: 5px 0 22px; }
+.pin-pad {
+  display: grid;
+  grid-template-columns: repeat(3,1fr);
+  gap: 8px;
+  margin: 0 auto;
+  max-width: 246px;
+}
+.pin-pad button {
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  min-height: 44px;
+  background: var(--secondary);
+  font-size: 18px;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+.pin-pad button:nth-child(10) { grid-column: 2; }
+.pin-pad button:last-child { background: transparent; color: var(--primary); }
+.pin-pad button:disabled { opacity: .45; }
+.pin-pad button:enabled:is(:hover,:active) { background: var(--accent); }
+.pin-pad button:focus-visible { outline: 2px solid var(--ring); }
 .auth-card {
+  text-align: center;
   width: min(100%, 384px);
-  padding: 32px 30px 26px;
+  padding: 28px;
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
-  background: var(--card);
+  background: color-mix(in oklch, var(--background) 88%, var(--card));
   box-shadow: var(--shadow-panel);
 }
-.auth-card.auth-compact { width: min(100%, 366px); }
+/* PinInput extends its transparent field by 40px for password managers. */
+.auth-card.auth-compact { width: min(100%, 360px); overflow: clip; }
+.auth-card .auth-wordmark { margin-bottom: 24px; }
 .auth-wordmark {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 9px;
-  margin: 0 0 30px;
-  font-size: 21px;
-  font-weight: 700;
-  letter-spacing: -0.7px;
   color: var(--foreground);
 }
 /* PIN entry is the shadcn InputOTP (bits-ui PinInput): six real cells over one
@@ -1841,10 +1927,10 @@
   width: 100%;
   margin: 0 0 16px;
 }
-.pin-otp-group { gap: 8px; }
+.pin-otp-group { gap: 6px; }
 .pin-otp-slot {
-  width: 46px;
-  height: 56px;
+  width: 42px;
+  height: 48px;
   border: 1px solid var(--input);
   border-radius: var(--radius-md);
   background: var(--background);
@@ -1890,6 +1976,8 @@
   color: inherit;
 }
 .auth-submit {
+  border-radius: 999px;
+  margin-top: 20px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1899,16 +1987,11 @@
   font-size: 13px;
   font-weight: 650;
 }
-.auth-submit span { font-size: 16px; line-height: 1; }
-.auth-footer {
-  display: block;
-  margin-top: 20px;
-  text-align: center;
-  font-size: 11px;
-  color: var(--muted-foreground);
-}
-
-.auth-screen:not(.auth-minimal) .auth-card { text-align: center; }
+.quick-add { max-width: min(460px, 100vw - 28px); max-height: 94dvh; overflow: auto; }
+.quick-add form { display: grid; gap: 16px; min-width: 0; }
+.quick-add textarea { min-height: 112px; font-size: 16px; }
+.quick-add p { color: var(--muted-foreground); font-size: 14px; }
+.quick-add button { border-radius: 999px; min-height: 44px; }
 .auth-screen:not(.auth-minimal) h1 { font-size: 20px; font-weight: 650; margin: 0 0 8px; }
 .auth-screen:not(.auth-minimal) p {
   margin: 0 0 14px;
@@ -1945,8 +2028,11 @@
 
 /* ------------------------------------------------------------- responsive */
 
-@media (max-width: 1180px) {
-  .downloader-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 900px) {
+  .settings-page { grid-template-columns: minmax(0, 1fr); }
+  .downloader-stats { gap: 10px; }
+  .stat-icon { display: none; }
+  .storage-usage { left: 0; width: 90%; }
 }
 
 @media (max-width: 1080px) {
@@ -1959,21 +2045,8 @@
   .topbar { column-gap: 20px; }
   .topbar nav { gap: 14px; }
   .nav-tools { gap: 9px; }
+  .movie-library-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .movie-library .movie-library-meta .movie-library-rating { display: none; }
-  .downloader-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
-.cinema-quality {
-  height: var(--toolbar-control-height);
-  max-width: 142px;
-  min-width: 0;
-  border: 1px solid var(--input);
-  border-radius: var(--radius-md);
-  background: var(--popover);
-  font-size: var(--toolbar-control-font);
-  padding: 0 8px;
-  color: var(--foreground);
-  cursor: pointer;
 }
 
 @media (max-width: 720px), (max-width: 960px) and (max-height: 500px) {
@@ -1982,7 +2055,7 @@
   .page-title { margin-bottom: 16px; }
   .page-title h1 { font-size: 23px; }
   .page-title .eyebrow { display: none; }
-  .downloader-heading { margin-bottom: 0; }
+  .downloader-heading { margin-bottom: 15px; }
   .settings-panel-intro p, .settings-form .settings-hint { font-size: 13px; }
   .settings-form input, .magnet-form textarea, .nav-movie-search input { font-size: 16px; }
   .settings-panel button, .magnet-form button, .tmdb-settings-button, .cleanup-button { min-height: 44px; }
@@ -1996,27 +2069,39 @@
   .topbar nav { order: 2; width: 100%; justify-content: space-around; gap: 6px; font-size: 13px; }
   .topbar .nav-movie-search { order: 3; }
   .topbar .brand-button { font-size: 21px; gap: 6px; }
+  .topbar .brand-button, .settings-page .page-title button { min-height: 44px; }
   .topbar .cloud-mark { width: 30px; }
   .nav-tools { gap: 9px; }
   .add-magnet, .search-toggle, .feature-controls button { width: 44px; height: 44px; padding: 0; justify-content: center; }
   .add-magnet span, .topbar-status span:last-child { display: none; }
-  .spotlight { min-height: 450px; padding-top: 180px; padding-bottom: 30px; align-items: end; }
-  .feature-art::after { background: linear-gradient(0deg, var(--background), #090b10c4 39%, #090b101e 74%, #090b10d9),linear-gradient(90deg,#090b1077,transparent); }
-  .feature-copy { width: 100%; padding: 0; }
-  .feature-copy h2 { font-size: clamp(42px,11.5vw,68px); margin: 10px 0 14px; }
-  .feature-copy p { font-size: 13px; margin-top: 9px; }
-  .feature-meta, .feature-action { gap: 9px; font-size: 12px; }
-  .feature-action button { padding: 0 15px; }
-  .feature-action { margin-top: 16px; }
-  .movie-library-grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 20px 11px; }
-  .movie-library-poster, .movie-library-skeleton-poster { aspect-ratio: .87; }
-  .movie-library .movie-library-card h3 { font-size: 13px; }
+  .spotlight {
+    min-height: 468px;
+    padding-top: calc(var(--topbar-height) + 122px);
+    padding-bottom: 22px;
+    align-items: end;
+  }
+  .spotlight .feature-art img, .spotlight .feature-art::before { left: 0; width: 100%; height: 78%; }
+  .feature-art img { object-position: 60% 32%; }
+  .feature-art::after {
+    background: linear-gradient(0deg, var(--background) 22%, rgb(8 14 27 / 78%) 42%, transparent 66%, rgb(8 14 27 / 76%) 80%, rgb(8 14 27 / 90%)),
+      linear-gradient(90deg, rgb(8 14 27 / 36%), transparent 80%);
+  }
+  .feature-controls { gap: 6px; top: calc(var(--topbar-height) + 48px); bottom: auto; }
+  .feature-copy { width: 100%; }
+  .feature-copy h2 { font-size: clamp(38px, 10.5vw, 62px); margin: 10px 0 12px; }
+  .feature-copy p { font-size: 13px; margin-top: 10px; }
+  .feature-meta { gap: 5px 11px; font-size: 12px; }
+  .feature-action button { padding: 0 14px; font-size: 13px; }
+  .feature-action { gap: 9px; margin-top: 16px; }
+  .shelf-header { margin: 0 0 9px; }
+  .movie-library-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 10px; }
+  .movie-library-poster, .movie-library-skeleton-poster { aspect-ratio: .71; }
+  .movie-library-card, .movie-library-poster, .movie-library-skeleton-poster { border-radius: 9px; }
+  .library-card-title { font-size: 12px; min-height: 40px; }
   .movie-library .movie-library-meta { gap: 4px; font-size: 11px; }
   .movie-library .movie-library-tags { gap: 4px; }
   .movie-library .movie-genre-badge::before { padding-right: 4px; }
-  .cover-type { font-size: clamp(16px,5.3vw,28px); }
-  .movie-library-card:nth-child(3n+2) .cover-type { font-size: clamp(14px,4.4vw,24px); }
-  .feature-controls { gap: 5px; }
+  .cover-type { font-size: clamp(15px, 4.7vw, 28px); }
   .movie-library-tags { gap: 2px; }
   .movie-year-badge, .movie-genre-badge { font-size: 11px; padding: 2px 3px; }
   .library-pagination-footer { gap: 9px; padding-top: 24px; }
@@ -2025,27 +2110,25 @@
 
   .footer { flex-direction: column; align-items: flex-start; gap: 6px; padding: 16px 15px calc(20px + env(safe-area-inset-bottom)); }
 
-  .downloader-stats { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px; }
-  .downloader-stats .stat { grid-column: span 2; padding: 10px 8px; border-radius: 12px; }
+  .downloader-stats { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px 8px; padding-block: 14px 18px; margin-bottom: 18px; }
+  .downloader-stats .stat { grid-column: span 2; }
   .downloader-stats .stat:nth-child(n+4) { grid-column: span 3; }
   .downloader-stats .stat-icon { display: none; }
-  .downloader-stats .stat span { white-space: normal; line-height: 1.3; font-size: 11px; }
-  .stat strong { font-size: 16px; }
+  .stat span { font-size: 12px; }
+  .stat strong { font-size: 19px; }
+  .storage-usage { left: 0; width: 90%; }
   .storage-overview { flex-direction: column; align-items: flex-start; gap: 6px; }
   .storage-overview p { text-align: left; }
   .magnet-form { padding: 15px; }
-  .magnet-panel-heading { flex-direction: column; gap: 9px; }
+  .magnet-panel-heading { gap: 6px; }
+  .magnet-entry-row textarea { width: 100%; min-height: 46px; }
   .magnet-entry-row { flex-direction: column; gap: 9px; }
   /* Full width on a phone, but never stretched by a resized textarea. */
   .magnet-add-button { min-width: 0; width: 100%; height: 42px; align-self: stretch; }
   .download-queue-toolbar { align-items: stretch; gap: 12px; }
-  /* Clean up keeps its natural width and the filter row wraps below it as one
-     full-width line. Without the wrap the tools group refuses to shrink and
-     the filter toggles overflow the viewport. */
-  .download-queue-tools { width: 100%; flex-wrap: wrap; gap: 9px; }
   .download-queue-filters { flex: 1 1 100%; width: 100%; }
-  .download-queue-filters button { flex: 1; min-height: 44px; padding-inline: 3px; }
-  .queue-item { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 10px 11px; padding: 11px; }
+  .download-queue-filters [data-slot="toggle"] { flex: 1 1 auto; min-height: 44px; padding-inline: 3px; }
+  .queue-item { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 10px 11px; padding: 14px 0; }
   .queue-art { flex: 0 0 42px; width: 42px; height: 60px; }
   .queue-item-heading { flex-wrap: wrap; gap: 6px; align-items: flex-start; }
   /* The title must stay on the same row as its status pill. Left at
@@ -2053,19 +2136,16 @@
      Furious: Hobbs & Shaw [Director's Cut] #1 — ½") ran underneath the pill
      instead of wrapping inside its own box. flex:1 1 0 makes it take the row
      minus the pill and wrap within that, so the pill never lands on top of it. */
-  .queue-item-heading h3 { flex: 1 1 0; font-size: 12.5px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .queue-item-heading h3 { flex: 1 1 0; font-size: 14px; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .queue-actions { grid-column: 1 / -1; justify-content: stretch; flex-wrap: wrap; }
   .queue-actions button { min-height: 44px; min-width: 44px; }
   .queue-actions .queue-watch-button, .queue-actions .queue-files-button { flex: 1; }
 
-  .settings-page { padding: 20px 14px 24px; }
+  .settings-page { gap: 12px; }
   .settings-panel { padding: 16px 14px; }
-  .settings-panel-header { display: grid; grid-template-columns: 38px minmax(0,1fr); gap: 10px 12px; }
-  .settings-panel-icon { flex-basis: 38px; width: 38px; height: 38px; }
-  .settings-panel-header .integration-status { grid-column: 2; justify-self: start; margin: 0; }
+  .settings-panel-intro h2 { font-size: 18px; }
   .settings-actions > * { flex: 1; }
   .settings-info { flex-direction: column; align-items: flex-start; gap: 6px; }
-  .update-versions { grid-template-columns: 1fr; }
   .update-buttons { flex-direction: column; align-items: stretch; gap: 9px; }
   .update-buttons > button {
     width: 100%;
@@ -2079,40 +2159,51 @@
   .session-item-heading h3 { white-space: normal; }
   .session-revoke { width: 100%; justify-content: center; }
 
-  .cinema-player-backdrop { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-  .cinema-player-modal {
-    width: 100%;
-    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-    border-inline: 0;
-    overscroll-behavior: contain;
+  .cinema-player-modal { --player-inset: 12px; }
+  .cinema-player-heading { padding: 14px 0; gap: 9px; }
+  .cinema-player-heading .cloud-mark { width: 22px; height: 22px; }
+  .engine-toggle { padding: 0; }
+  .engine-toggle span { display: none; }
+  .player-title-group h2 {
+    font-size: 17px;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow-wrap: anywhere;
   }
-  .cinema-player-heading { padding: 12px 14px; gap: 10px; }
-  .cinema-player-heading .cinema-player-close { min-width: 44px; min-height: 44px; flex-shrink: 0; }
-  .player-title-group h2 { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
-  .cinema-player-toolbar { padding: 12px 14px 16px; flex-direction: column; align-items: stretch; gap: 10px; }
-  .cinema-player-hint { font-size: 12px; flex-wrap: wrap; }
+  .player-title-group p { gap: 4px; }
+  .player-title-group .movie-library-tags { gap: 6px; }
+  .cinema-player-toolbar { padding-block: 14px; }
+  .cinema-player-hint:not([hidden]) { gap: 6px 12px; font-size: 12px; }
+  .cinema-video-frame { margin-inline: calc(-1 * var(--player-inset)); border-radius: 0; }
   .cinema-video { max-height: none; }
   .cinema-player-actions {
     --toolbar-control-height: 44px;
     --toolbar-control-font: 13px;
+    --toolbar-control-pad: 0 8px;
     display: grid;
     grid-template-columns: repeat(2,minmax(0,1fr));
-    margin: 0;
     width: 100%;
-    gap: 8px;
+    gap: 11px 8px;
   }
-  .cinema-player-actions > :is(button,select) {
+  .cinema-player-actions :is(button,select) {
     max-width: 100%;
     width: 100%;
     min-width: 0;
-    margin: 0;
     min-height: 44px;
     padding-inline: 7px;
   }
-  .cinema-player-actions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .cinema-player-actions .cinema-stream-button,
+  .cinema-field:nth-child(odd):not(:has(+ .cinema-field)) { grid-column: 1 / -1; }
   .cinema-caption-menu [data-slot="select-item"] { min-height: 44px; font-size: 14px; }
 
+  [data-slot="alert-dialog-footer"] button,
+  .magnet-dialog [data-slot="dialog-footer"] button { min-height: 44px; }
+  [data-slot="alert-dialog-content"], .magnet-dialog { padding: 18px; }
+  .magnet-copy-field { font-size: 16px; }
   .file-inspector { width: 100%; max-height: 93dvh; }
+  .file-inspector-close { width: 44px; height: 44px; }
   .file-inspector-header { padding: 14px; }
   .file-inspector-summary { flex-wrap: wrap; padding: 10px 14px; }
   /* Two compact lines: path on top, size + status beneath. */
@@ -2130,51 +2221,82 @@
   .file-inspector-file-status { grid-area: status; justify-self: end; padding: 3px 6px; }
   .file-inspector-note { padding: 11px 14px; }
 
-  .auth-card { padding: 28px 20px 24px; }
-  .pin-otp-group { gap: 6px; }
-  .pin-otp-slot { width: clamp(30px, 10.5vw, 44px); height: 50px; font-size: 20px; }
+  .auth-card { padding: 22px 16px; }
+  .pin-otp-slot { width: min(11vw, 42px); }
+}
+
+@media (max-width: 435px) {
+  .settings-panel-header { grid-template-columns: 22px minmax(0, 1fr); }
+  .settings-panel-header .integration-status { grid-column: 1 / -1; grid-row: 3; justify-self: start; }
+  .stat span { font-size: 11px; }
 }
 
 @media (max-width: 370px) {
   .library-bottom-pagination [data-slot="pagination-item"].wide-only { display: none; }
 }
 
-@media (max-width: 960px) and (max-height: 500px) and (orientation: landscape) {
-  .cinema-player-modal:has(.cinema-video-frame) {
+@media (max-height: 640px) {
+  .auth-minimal { padding-block: 12px; }
+  .auth-minimal .auth-corner { display: none; }
+}
+@media (max-height: 500px) and (min-width: 560px) {
+  .auth-card.auth-compact {
     display: grid;
-    grid-template-columns: minmax(0,1fr) clamp(156px,23vw,216px);
-    grid-template-rows: auto 1fr;
-    height: 100dvh;
-    border: 0;
-    border-radius: 0;
-    overflow: hidden;
+    width: min(100%, 624px);
+    grid-template-columns: minmax(266px, 1fr) 42%;
+    align-items: center;
+    column-gap: 16px;
+    padding: 14px;
   }
-  .cinema-video-frame { grid-column: 1; grid-row: 1 / -1; display: grid; min-height: 0; }
-  .cinema-video { width: 100%; height: 100%; min-height: 0; min-width: 0; aspect-ratio: auto; }
-  .cinema-player-heading { grid-column: 2; padding: 6px 8px; gap: 4px; min-width: 0; }
-  .player-title-group h2 { font-size: 13px; margin: 0; }
-  .player-title-group p { display: none; }
-  .cinema-player-toolbar { grid-column: 2; padding: 6px 8px; gap: 6px; overflow-y: auto; justify-content: flex-start; min-height: 0; }
-  .cinema-player-hint .player-toolbar-sep, .cinema-player-hint .player-toolbar-sep + span { display: none; }
-  .cinema-player-actions { grid-template-columns: minmax(0,1fr); gap: 5px; }
-  .cinema-player-modal:has(.player-error) { grid-template-rows: auto auto 1fr; }
-  .cinema-player-modal .player-error { grid-column: 2; padding: 6px; }
+  .auth-compact > .cloud-mark { display: none; }
+  .auth-compact .pin-pad { grid-area: 1 / 2 / 6; width: 100%; }
+  .auth-compact .pin-otp-slot { width: min(6.8vw, 42px); }
+  .auth-compact p { margin: 4px 0 12px; }
+  .auth-compact .auth-submit { margin-top: 0; }
 }
 
-/* A second audio track and subtitles can push fullscreen below the fold.
-   Keep the two icon actions together and give each picker the whole row. */
-@media (max-width: 960px) and (max-height: 400px) and (orientation: landscape) {
-  .cinema-player-actions:has(> :nth-child(5)) { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .cinema-player-actions > :not(.cinema-download-button,.cinema-fullscreen-button) { grid-column: 1 / -1; }
-  .cinema-player-actions:has(> :nth-child(5)) > .cinema-fullscreen-button { grid-column: 2; }
-  .cinema-player-actions:has(> :nth-child(5)) :is(.cinema-download-button,.cinema-fullscreen-button) span { display: none; }
-  .cinema-player-actions:has(> :nth-child(5)) :is(.cinema-download-button,.cinema-fullscreen-button) svg { width: 19px; height: 19px; }
-}
-@media (max-width: 960px) and (max-height: 350px) and (orientation: landscape) {
-  .cinema-player-heading { padding-block: 3px; }
-  .cinema-player-toolbar:has(.cinema-player-actions > :nth-child(6)) .cinema-player-hint { display: none; }
-  .cinema-player-toolbar { padding-block: 4px; }
-  .cinema-player-actions { gap: 4px; }
+@media (max-width: 960px) and (max-height: 500px) and (orientation: landscape) {
+  .cinema-player-modal:has(.cinema-video-frame) {
+    --player-inset: 0px;
+    display: grid;
+    grid-template-columns: minmax(0,1fr) clamp(160px,25vw,220px);
+    grid-template-rows: auto minmax(0,1fr);
+    height: 100%;
+    overflow: hidden;
+  }
+  .cinema-video-frame {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    display: grid;
+    min-width: 0;
+    min-height: 0;
+  }
+  .cinema-video { width: 100%; height: 100%; min-height: 0; min-width: 0; aspect-ratio: auto; }
+  .cinema-player-heading {
+    grid-column: 2;
+    grid-template-columns: 44px minmax(0,1fr) 44px;
+    padding: 4px 5px;
+    gap: 3px;
+    min-width: 0;
+  }
+  .cinema-player-heading .cloud-mark, .player-title-group p, .cinema-field > span { display: none; }
+  .player-title-group h2 { display: block; white-space: nowrap; font-size: 13px; }
+  .cinema-player-hint:not([hidden]) { max-height: 24dvh; overflow: auto; padding: 7px; overflow-wrap: anywhere; }
+  .cinema-player-toolbar { grid-column: 2; padding: 6px 8px; overflow-y: auto; min-height: 0; }
+  .cinema-player-actions { gap: 5px; }
+  .cinema-field { grid-column: 1 / -1; }
+  .cinema-player-actions .cinema-stream-button { white-space: normal; font-size: 12px; line-height: 1.15; }
+  .cinema-player-actions :is(.cinema-download-button,.cinema-fullscreen-button) span { display: none; }
+  .cinema-player-actions :is(.cinema-download-button,.cinema-fullscreen-button) svg { width: 19px; height: 19px; }
+  .cinema-player-modal:has(.player-error) { grid-template-rows: auto auto minmax(0,1fr); }
+  .cinema-player-modal .player-error {
+    grid-column: 2;
+    padding: 5px;
+    margin: 0;
+    max-height: 22dvh;
+    overflow-y: auto;
+    font-size: 12px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2184,6 +2306,7 @@
   .movie-library-card,
   .queue-progress-bar [data-slot="progress-indicator"],
   .status-dot { transition: none; }
+  .cinema-quality,
   .cinema-caption-select,
   .cinema-audio-select,
   .cinema-caption-menu [data-slot="select-item"] { transition: none; }

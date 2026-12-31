@@ -22,7 +22,7 @@
 >
 	{#snippet child({ props })}
 		<div {...props} data-active={cell.isActive}>
-			{cell.char}
+			{#if cell.char}<span aria-hidden="true">•</span>{/if}
 			{#if cell.hasFakeCaret}
 				<div
 					class="pointer-events-none absolute inset-0 flex items-center justify-center"

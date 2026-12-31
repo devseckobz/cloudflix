@@ -1,5 +1,7 @@
 <script lang="ts">
  import { onMount, tick } from 'svelte'
+ import OnlineSearch from './OnlineSearch.svelte'
+ import { onlineTitle } from './lib/live-search.js'
  import { Button } from '$lib/components/ui/button/index.js'
  import * as Card from '$lib/components/ui/card/index.js'
  import { Badge } from '$lib/components/ui/badge/index.js'
@@ -33,7 +35,7 @@
  import {assessDecoder,copyMode,monitorPlayback} from './lib/engine.js'
  import {copyToClipboard} from './lib/clipboard.js'
  import {browserLabel,clientDetail,describeSession} from './lib/user-agent.js'
- import { Film, Download, Search, Pause, Play, Trash2, HardDrive, HardDriveDownload, Database, Settings, LogOut, Plus, X, CheckCircle2, Shield, Clapperboard, AlertCircle, Star, ChevronLeft, ChevronRight, Maximize2, MonitorPlay, MonitorSmartphone, Users, RefreshCw, ArrowUpCircle, Files, Copy, DownloadCloud, Subtitles, Volume2 } from '@lucide/svelte'
+ import { Delete, LockKeyhole, Info, Film, Download, Search, Pause, Play, Trash2, HardDrive, HardDriveDownload, Database, Settings, LogOut, Plus, X, CheckCircle2, Shield, Clapperboard, AlertCircle, Star, ChevronLeft, ChevronRight, Maximize2, MonitorPlay, MonitorSmartphone, Users, RefreshCw, ArrowUpCircle, Files, Copy, DownloadCloud, Subtitles, Volume2 } from '@lucide/svelte'
 
  type Movie = {hash:string,title:string,year:string,genre:string,poster:string,backdrop:string,rating:number,size:number,completed:number,progress:number,status:string,hasOverview?:boolean,ownershipPending?:boolean,converted?:boolean,error?:string,files:{path:string,size:number,completed?:number}[]}
  type InspectedFile = {path:string,size:number,selected:boolean}
@@ -49,6 +51,7 @@
  let storage = $state<Storage|null>(null)
  let error = $state('')
  let magnet = $state('')
+ let quickAdd = $state(false)
  let magnetDialog = $state<{title:string,magnet:string}|null>(null)
  let stateLoaded = $state(false)
  let submitting = $state(false)
@@ -154,10 +157,10 @@
   if(searchOpen)searchInput?.focus()
   else searchToggle?.focus()
  }
- const addMagnet=async()=>{
-  navigate('downloader')
-  await tick()
-  document.getElementById('magnet')?.focus()
+ const addMagnet=()=>{
+  if(submitting)return
+  quickAdd=true
+  if(!tmdbChecked&&!settingsLoading)void loadSettings()
  }
  const navigate=(destination:'home'|'downloader'|'settings')=>{
    if(destination==='home'){
@@ -212,23 +215,42 @@
  }
  const completed = $derived(movies.filter(m=>m.status==='completed').length)
  const active = $derived(countDownloading(movies))
- const libraryView = $derived(selectLibraryPage(movies,search,libraryPage,10,'recent'))
+ const shelfSize=12
+ const libraryView = $derived(selectLibraryPage(movies,search,libraryPage,shelfSize,'recent'))
  let spotlightHash=$state('')
  const features=$derived(movies.filter(movie=>movie.status==='completed').reverse())
  const featured=$derived(features.find(movie=>movie.hash===spotlightHash)??features.find(movie=>movie.hash===recentPlayback?.hash)??features[0])
  const featureMarker=$derived(featured?playbackMarker(featured.hash):undefined)
- let overview=$state('')
- const overviewHash=$derived(page==='home'&&!searchOpen&&libraryView.page===1&&featured?.hasOverview?featured.hash:'')
+ let infoHash=$state('')
+ let infoOpener:HTMLElement|undefined
+ const movieInfo=$derived(infoHash?features.find(movie=>movie.hash===infoHash):undefined)
+ const showInfo=(hash:string,opener:HTMLElement)=>{
+  infoOpener=opener
+  infoHash=hash
+ }
+ const restoreInfoFocus=(event:Event)=>{
+  event.preventDefault()
+  if(!selected&&!fileViewer&&!magnetDialog&&infoOpener?.isConnected)infoOpener.focus({preventScroll:true})
+  infoOpener=undefined
+ }
  $effect(()=>{
-  const hash=overviewHash
-  overview=''
+  if(infoHash&&(!movieInfo||page!=='home'||selected||auth!=='ready'))infoHash=''
+ })
+ let overview=$state('')
+ let infoOverview=$state('')
+ const overviewHash=$derived(page==='home'&&!searchOpen&&libraryView.page===1&&featured?.hasOverview?featured.hash:'')
+ const infoOverviewHash=$derived(movieInfo?.hasOverview&&movieInfo.hash!==overviewHash?movieInfo.hash:'')
+ const loadOverview=(hash:string,show:(text:string)=>void)=>{
+  show('')
   if(!hash)return
   const controller=new AbortController()
   void call('movies/'+encodeURIComponent(hash)+'/overview','GET',undefined,controller.signal).then(data=>{
-   if(!controller.signal.aborted&&typeof data.overview==='string')overview=data.overview
+   if(!controller.signal.aborted&&typeof data.overview==='string')show(data.overview)
   }).catch(()=>{})
   return ()=>controller.abort()
- })
+ }
+ $effect(()=>loadOverview(overviewHash,text=>overview=text))
+ $effect(()=>loadOverview(infoOverviewHash,text=>infoOverview=text))
  const rotateFeature=(direction:number)=>{
   const index=features.indexOf(featured)
   if(index>=0)spotlightHash=features[(index+direction+features.length)%features.length].hash
@@ -683,8 +705,8 @@
     data.firstFrameMs?'First frame '+data.firstFrameMs+' ms':data.playingMs?'Playing after '+data.playingMs+' ms':'',
     data.lastSeekMs?'Last seek '+data.lastSeekMs+' ms':'',
     playableAhead(video.buffered,video.currentTime).toFixed(1)+' s buffered',
-    (data.stalls??0)+' stalls',
-    dropped===undefined?'':dropped+' dropped frames'
+    (data.stalls??0)+(data.stalls==='1'?' stall':' stalls'),
+    dropped===undefined?'':dropped+(dropped===1?' dropped frame':' dropped frames')
    ].filter(Boolean)
   }
   update()
@@ -859,7 +881,7 @@
    if(!selected||!dialog||fileViewer){
     if(!selected&&tvBrowser&&auth==='ready'&&direction&&!fileViewer&&!magnetDialog&&
        !target?.matches('input,textarea,select,[contenteditable=true]')&&!document.querySelector('[role=alertdialog]')){
-     const controls=focusableControls(document.body)
+     const controls=focusableControls(document.querySelector('.movie-info,.quick-add')??document.body)
      const next=target instanceof HTMLElement&&controls.includes(target)
       ?directionalControl(controls,target,key)
       :controls.find(button=>button.matches('.movie-library-card,.queue-watch-button'))??controls[0]
@@ -1168,6 +1190,7 @@
  }
  onMount(()=>{
    const handleBack=(event:PopStateEvent)=>{
+     quickAdd=false
      const hash=event.state?.cloudflixMovie
      if(selected&&selected.hash!==hash)dismissMovie()
      const next=window.location.pathname==='/settings'?'settings':window.location.pathname==='/downloader'?'downloader':'home'
@@ -1214,6 +1237,7 @@
    }
  })
  const authenticate=async()=>{
+   if(submitting||auth!=='login')return
    error=''
    if(!/^[0-9]{6}$/.test(pin)){error='Enter your 6-digit PIN';return}
    submitting=true
@@ -1228,6 +1252,12 @@
      error=(e as Error).message
      pin=''
    }finally{submitting=false}
+ }
+ const enterDigit=(digit:number)=>{
+   if(submitting||pin.length>=6)return
+   error=''
+   pin+=String(digit)
+   if(pin.length===6)void authenticate()
  }
  const signOut=async()=>{
    try{
@@ -1245,10 +1275,14 @@
      fail((e as Error).message)
    }
  }
- const add=async()=>{
+ const add=async(choice?:{title:string,magnet:string})=>{
+   if(submitting||(!choice&&!magnet.trim()))return
    submitting=true
    try{
+     const pending=choice?.magnet??magnet.trim()
+     const fromDialog=quickAdd
      const settings=await call('settings')
+     if(fromDialog&&!quickAdd)return
      tmdbConfigured=Boolean(settings.tmdbConfigured)
      tmdbChecked=true
      if(!tmdbConfigured){
@@ -1258,17 +1292,17 @@
      // Queuing a magnet starts a real download of several GB, so confirm it
      // first. This sits before the POST, not after: once the torrent is added
      // the bytes are already on their way and a dialog would be theatre.
-     const pending=magnet.trim()
+     quickAdd=false
      const free=storage?.known?formatBytes(storage.available):null
      const ok=await confirmDialog({
        title:'Start this download?',
-       description:'Cloudflix will fetch the movie and check its files before downloading any content.'
+       description:(choice?choice.title+' — ':'')+'Cloudflix will fetch the movie and check its files before downloading any content.'
          +(free?' You have '+free+' free.':''),
        confirmLabel:'Start download',
      })
      if(ok!==true)return
      await call('magnets','POST',{magnet:pending})
-     magnet=''
+     if(!choice)magnet=''
      notify('Magnet queued. Checking its files for an MP4 or MKV movie before downloading.')
      await refresh()
    }catch(e){
@@ -1276,6 +1310,10 @@
      fail(message)
      if(message.includes('TMDB API key')){tmdbConfigured=false;tmdbChecked=true}
    }finally{submitting=false}
+ }
+ const copySearchMagnet=async(title:string,link:string)=>{
+  if(await copyToClipboard(link))notify('Magnet link copied')
+  else magnetDialog={title,magnet:link}
  }
  const copyTorrentMagnet=async(movie:Movie)=>{
    try{
@@ -1336,21 +1374,29 @@
 </script>
 
 <svelte:head>
- <title>{page==='home'?'Home':page==='settings'?'Settings':'Downloader'} · Cloudflix</title>
+ <title>{auth==='login'?'Sign in':auth==='setup'?'Set up your PIN':selected?.title||(page==='home'?'Library':page==='settings'?'Settings':'Downloader')} · Cloudflix</title>
 </svelte:head>
 
+{#snippet orbitMark()}
+ <svg class="cloud-mark" viewBox="0 0 512 512" aria-hidden="true">
+  <path fill="#3985f5" d="M66 61Q66 21 101 21Q111 21 121 27L176 59V319L66 383Z"/>
+  <path fill="#65c1ff" d="M66 382L288 254L398 320L121 481Q111 487 101 487Q66 487 66 447Z"/>
+  <path fill="#a9d9ff" d="M175 58L457 221Q476 232 476 254Q476 276 457 287L398 321L175 192Z"/>
+ </svg>
+{/snippet}
+
 {#snippet wordmark()}
- <svg class="cloud-mark" viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 30a8 8 0 0 1-1-16 11 11 0 0 1 22 1 7.6 7.6 0 0 1-1 15H8Zm6-17v13l11-6.5z"/></svg>
+ {@render orbitMark()}
  <strong>Cloudflix</strong>
 {/snippet}
 
 <Tooltip.Provider>
 <Toaster position="bottom-right" closeButton richColors/>
 {#if auth==='loading'}
- <div class="auth-screen">
+ <div class="auth-screen auth-loading" role="status">
   <div class="auth-wordmark">{@render wordmark()}</div>
   <Spinner class="size-5 text-muted-foreground"/>
-  <span class="muted">Connecting to your server…</span>
+  <span>Connecting to your server…</span>
  </div>
 {:else if auth==='setup'}
  <div class="auth-screen">
@@ -1358,19 +1404,23 @@
    <div class="auth-wordmark">{@render wordmark()}</div>
    <div class="auth-shield"><Shield size={26}/></div>
    <h1>Set up your PIN</h1>
-   <p>Access is configured from the VPS terminal, not in the browser. Run the Cloudflix PIN helper as your server administrator, then reload this page.</p>
+   <p>Run this command in your server terminal to choose a six-digit PIN. Then return here to sign in.</p>
    <code>wget -qO- https://raw.githubusercontent.com/devseckobz/cloudflix/main/installer/pin.sh | sudo bash</code>
+   <Button class="auth-submit" onclick={()=>void checkAuth()}><RefreshCw size={16}/>Check PIN setup</Button>
   </div>
  </div>
 {:else if auth==='login'}
  <div class="auth-screen auth-minimal">
+  <div class="auth-wordmark auth-corner">{@render wordmark()}</div>
   <form class="auth-card auth-compact" novalidate onsubmit={(e)=>{e.preventDefault();void authenticate()}}>
-   <div class="auth-wordmark">{@render wordmark()}</div>
+   {@render orbitMark()}
+   <h1>Welcome back</h1>
+   <p>Enter your PIN to unlock Cloudflix.</p>
    <InputOTP.Root
     class="pin-otp{error?' pin-otp-invalid':''}"
     maxlength="6"
     numeric
-    autofocus
+    autofocus={!window.matchMedia('(pointer: coarse)').matches}
     inputmode="numeric"
     autocomplete="off"
     aria-label="Access PIN"
@@ -1388,10 +1438,15 @@
     {/snippet}
    </InputOTP.Root>
    {#if error}<Alert.Root variant="destructive" class="auth-error"><AlertCircle size={15}/><Alert.Description>{error}</Alert.Description></Alert.Root>{/if}
+   <div class="pin-pad" role="group" aria-label="PIN keypad">
+    {#each [1,2,3,4,5,6,7,8,9,0] as digit}
+     <button type="button" disabled={submitting} onclick={()=>enterDigit(digit)}>{digit}</button>
+    {/each}
+    <button type="button" disabled={submitting||!pin} aria-label="Delete last digit" onclick={()=>{pin=pin.slice(0,-1)}}><Delete size={19}/></button>
+   </div>
    <Button class="auth-submit" type="submit" disabled={submitting||pin.length!==6}>
-    {#if submitting}<Spinner class="size-4"/>Verifying…{:else}Continue<span aria-hidden="true">→</span>{/if}
+    {#if submitting}<Spinner class="size-4"/>Verifying…{:else}<LockKeyhole size={16}/>Unlock{/if}
    </Button>
-   <span class="auth-footer">Your personal movie space</span>
   </form>
  </div>
 {:else}
@@ -1414,7 +1469,7 @@
     {#if page==='home'&&searchOpen}
      <label class="nav-movie-search">
       <Search size={16} aria-hidden="true"/>
-      <input bind:this={searchInput} value={search} oninput={(event)=>searchLibrary(event.currentTarget.value)} onkeydown={event=>{if(event.key==='Escape')void toggleSearch()}} enterkeyhint="search" placeholder="Search movies" aria-label="Search downloaded movies"/>
+      <input bind:this={searchInput} value={search} oninput={(event)=>searchLibrary(event.currentTarget.value)} onkeydown={event=>{if(event.key==='Escape')void toggleSearch()}} enterkeyhint="search" placeholder="Search library, TMDB & magnets" aria-label="Search downloaded movies, TMDB and magnets" maxlength="100" autocomplete="off"/>
       <button type="button" aria-label="Close search" onclick={toggleSearch}><X size={17} aria-hidden="true"/></button>
      </label>
     {/if}
@@ -1431,7 +1486,7 @@
          {/if}
         </div>
         <div class="feature-copy">
-         <span class="feature-label">{featureMarker?'Continue watching':'Featured movie'}</span>
+         <span class="feature-label">Featured movie</span>
          <h2>{featured.title}</h2>
          <div class="feature-meta">
           {#if featured.rating>0}<strong><Star size={15} fill="currentColor"/>{featured.rating.toFixed(1)}</strong>{/if}
@@ -1441,56 +1496,64 @@
          </div>
          {#if overview}<p>{overview}</p>{/if}
          <div class="feature-action">
-          <button onclick={watchFeature} data-feature={featured.hash} aria-label={(featureMarker?'Resume ':'Watch ')+featured.title}><Play size={17} fill="currentColor"/>{featureMarker?'Resume':'Watch now'}</button>
-          {#if featureMarker}
-           {#if featureMarker.duration>0}
-            <Progress value={Math.min(100,100*featureMarker.position/featureMarker.duration)} aria-label="Watch progress"/>
-           {/if}
-           <span>{formatPosition(featureMarker.position)}</span>
-          {/if}
+          <button onclick={watchFeature} data-feature={featured.hash} aria-label={(featureMarker?'Resume ':'Play ')+featured.title}><Play size={17} fill="currentColor"/>{featureMarker?'Resume':'Play movie'}</button>
+          <button class="feature-details" aria-haspopup="dialog" onclick={event=>showInfo(featured.hash,event.currentTarget)}><Info size={18}/>Details</button>
          </div>
         </div>
        {/key}
-      </section>
-     {/if}
-     {#if !stateLoaded}
-      <div class="movie-library-grid" aria-hidden="true">
-       {#each Array(10) as _, i (i)}
-        <div class="movie-library-skeleton">
-         <Skeleton class="movie-library-skeleton-poster"/>
-         <Skeleton class="movie-library-skeleton-line"/>
-         <Skeleton class="movie-library-skeleton-meta"/>
-        </div>
-       {/each}
-      </div>
-     {:else if libraryView.movies.length}
-      <div class="shelf-header">
-       <h2>{search.trim()?'Search results':libraryView.page>1?'Movie library':'Recently added'}</h2>
-       {#if !searchOpen&&libraryView.page===1&&features.length>1}
+       {#if features.length>1}
         <div class="feature-controls">
          <button aria-label="Previous featured movie" onclick={()=>rotateFeature(-1)}><ChevronLeft size={18}/></button>
          <button aria-label="Next featured movie" onclick={()=>rotateFeature(1)}><ChevronRight size={18}/></button>
         </div>
        {/if}
+      </section>
+     {/if}
+     {#if !stateLoaded}
+      <div class="movie-library-grid" aria-hidden="true">
+       {#each Array(shelfSize) as _, i (i)}
+        <div class="movie-library-skeleton">
+         <Skeleton class="movie-library-skeleton-poster"/>
+         <Skeleton class="movie-library-skeleton-line"/>
+         {#if searchOpen}<Skeleton class="movie-library-skeleton-meta"/>{/if}
+        </div>
+       {/each}
+      </div>
+     {:else if libraryView.movies.length}
+      <div class="shelf-header">
+       <h2>{search.trim()?'In your library':searchOpen||libraryView.page>1?'Movie library':'Recently added'}</h2>
+       {#if searchOpen&&onlineTitle(search)}
+        <button class="library-view-all" onclick={()=>document.getElementById('online-results')?.scrollIntoView()}>Online results <ChevronRight size={15}/></button>
+       {/if}
+       {#if !searchOpen&&libraryView.page===1}
+        <button class="library-view-all" onclick={toggleSearch}>View all <ChevronRight size={15}/></button>
+       {/if}
       </div>
       <div class="movie-library-grid">
        {#each libraryView.movies as movie (movie.hash)}
         {@const marker=playbackMarker(movie.hash)}
-        <button type="button" class="movie-library-card" data-movie-hash={movie.hash} title={'Play '+movie.title} onclick={()=>openMovie(movie)}>
-         <div class="movie-library-poster" data-scene={coverScene(movie)}>
-          {#if movie.backdrop||movie.poster}
-           <img src={movie.backdrop?'https://image.tmdb.org/t/p/w780'+movie.backdrop:poster(movie.poster)} alt="" loading="lazy" onerror={event=>event.currentTarget.setAttribute('hidden','')}/>
-          {/if}
-          {#if movie.backdrop||!movie.poster}<span class="cover-type" aria-hidden="true">{movie.title}</span>{/if}
-          {#if marker&&marker.duration>0}<span class="cover-progress" style:width={Math.min(100,marker.position*100/marker.duration)+'%'}></span>{/if}
-          <span class="movie-library-play" aria-hidden="true"><Play size={20} fill="currentColor"/></span>
-         </div>
-         <h3>{movie.title}</h3>
-         <div class="movie-library-meta">
-          <span class="movie-library-tags"><span class="movie-year-badge">{movie.year||'Unknown year'}</span>{#if movie.genre}<span class="movie-genre-badge">{movie.genre}</span>{/if}</span>
-          <span class="movie-library-rating"><Star size={12} fill={movie.rating>0?'currentColor':'none'}/> {movie.rating>0?movie.rating.toFixed(1):'N/A'}</span>
-         </div>
-        </button>
+        <article class="library-tile">
+         <button type="button" class="movie-library-card" data-movie-hash={movie.hash} aria-label={(marker?'Resume ':'Play ')+movie.title} onclick={()=>openMovie(movie)}>
+          <span class="movie-library-poster" data-scene={coverScene(movie)}>
+           {#if movie.poster||movie.backdrop}
+            <img src={movie.poster?poster(movie.poster):'https://image.tmdb.org/t/p/w780'+movie.backdrop}
+             srcset={movie.poster?'https://image.tmdb.org/t/p/w185'+movie.poster+' 185w, https://image.tmdb.org/t/p/w342'+movie.poster+' 342w, '+poster(movie.poster)+' 500w':undefined}
+             sizes="(max-width: 720px) 30vw, (max-width: 980px) 22vw, (max-width: 1800px) 15vw, 260px"
+             alt="" loading="lazy" decoding="async" onerror={event=>event.currentTarget.setAttribute('hidden','')}/>
+           {/if}
+           <span class="cover-type" class:poster-caption={!!movie.poster} aria-hidden="true">{movie.title}</span>
+           {#if marker&&marker.duration>0}<span class="cover-progress"><span style:width={Math.min(100,marker.position*100/marker.duration)+'%'}></span></span>{/if}
+           <span class="movie-library-play" aria-hidden="true"><Play size={20} fill="currentColor"/></span>
+          </span>
+         </button>
+         <h3><button class="library-card-title" title={movie.title} aria-label={'Details for '+movie.title} aria-haspopup="dialog" onclick={event=>showInfo(movie.hash,event.currentTarget)}><span>{movie.title}</span><Info size={14}/></button></h3>
+         {#if searchOpen}
+          <div class="movie-library-meta">
+           <span class="movie-library-tags"><span class="movie-year-badge">{movie.year||'Unknown year'}</span>{#if movie.genre}<span class="movie-genre-badge">{movie.genre}</span>{/if}</span>
+           <span class="movie-library-rating"><Star size={12} fill={movie.rating>0?'currentColor':'none'}/> {movie.rating>0?movie.rating.toFixed(1):'N/A'}</span>
+          </div>
+         {/if}
+        </article>
        {/each}
       </div>
       <div class="library-pagination-footer">
@@ -1499,7 +1562,7 @@
         class="library-bottom-pagination"
         aria-label="Movie pages"
         count={libraryView.total}
-        perPage={10}
+        perPage={shelfSize}
         page={libraryView.page}
         onPageChange={changeLibraryPage}
        >
@@ -1524,23 +1587,64 @@
        {/if}
        <p class="library-results-count">Showing {libraryView.from}–{libraryView.to} of {libraryView.total}</p>
       </div>
-     {:else}
+     {:else if !search.trim()}
       <Empty.Root class="movie-library-empty">
        <Empty.Header>
         <Empty.Media variant="icon"><Film size={18}/></Empty.Media>
-        <Empty.Title>{search.trim()?'No movies found':'No movies yet'}</Empty.Title>
-        <Empty.Description>{search.trim()?'Try a different title or year.':'Your completed movie downloads will appear here as posters.'}</Empty.Description>
+        <Empty.Title>No movies yet</Empty.Title>
+        <Empty.Description>Your completed movie downloads will appear here as posters.</Empty.Description>
        </Empty.Header>
        <Empty.Content>
-        {#if search.trim()}
-         <Button variant="outline" size="sm" onclick={()=>searchLibrary('')}>Clear search</Button>
-        {:else}
-         <Button variant="outline" size="sm" onclick={()=>navigate('downloader')}>Open Downloader</Button>
-        {/if}
+        <Button variant="outline" size="sm" onclick={()=>navigate('downloader')}>Open Downloader</Button>
        </Empty.Content>
       </Empty.Root>
      {/if}
+     {#if searchOpen&&search.trim()&&stateLoaded}
+      {#key search.trim()}
+       <OnlineSearch query={search} localCount={libraryView.total} existing={new Set(movies.map(movie=>movie.hash))}
+        request={(source,query,signal)=>call('search/'+source+'?q='+encodeURIComponent(query),'GET',undefined,signal)}
+        copy={copySearchMagnet} choose={(title,magnet)=>void add({title,magnet})} settings={()=>navigate('settings')} {formatBytes} busy={submitting}/>
+      {/key}
+     {/if}
     </section>
+    <Dialog.Root open={!!movieInfo} onOpenChange={open=>{if(!open)infoHash=''}}>
+     {#if movieInfo}
+      {@const item=movieInfo}
+      {@const marker=playbackMarker(item.hash)}
+      {@const summary=item.hash===overviewHash?overview:infoOverview}
+      <Dialog.Content class="movie-info" showCloseButton={false} onCloseAutoFocus={restoreInfoFocus} aria-describedby={undefined}>
+       <div class="movie-info-banner" aria-hidden="true">
+        <div class="feature-art" data-scene={coverScene(item)}>
+         {#if item.backdrop||item.poster}
+          <img src={item.backdrop?backdrop(item.backdrop):poster(item.poster)} alt="" onerror={event=>event.currentTarget.setAttribute('hidden','')}/>
+         {/if}
+        </div>
+       </div>
+       <button class="movie-info-close" aria-label="Close details" onclick={()=>infoHash=''}><X size={20}/></button>
+       <div class="movie-info-body">
+        <Dialog.Title>{item.title}</Dialog.Title>
+        <div class="feature-meta">
+         {#if item.rating>0}<strong><Star size={15} fill="currentColor"/>{item.rating.toFixed(1)}</strong>{/if}
+         {#if item.year}<span>{item.year}</span>{/if}
+         {#if item.genre}<span>{item.genre}</span>{/if}
+         {#if item.size>0}<span>{formatBytes(item.size)}</span>{/if}
+        </div>
+        {#if summary}<Dialog.Description>{summary}</Dialog.Description>{/if}
+        {#if marker}
+         <div class="movie-info-resume">
+          Resume at {formatPosition(marker.position)}{#if marker.duration>0} of {formatPosition(marker.duration)}
+           <Progress value={Math.min(100,marker.position*100/marker.duration)} aria-label="Playback progress"/>
+          {/if}
+         </div>
+        {/if}
+        <div class="movie-info-actions">
+         <Button onclick={()=>openMovie(item)}><Play size={17} fill="currentColor"/>{marker?'Resume':'Play movie'}</Button>
+         <Button variant="outline" onclick={()=>{void showFiles(item);infoHash=''}}><Files size={16}/>Files</Button>
+        </div>
+       </div>
+      </Dialog.Content>
+     {/if}
+    </Dialog.Root>
    {:else if page==='settings'}
     <div class="dashboard-content settings-page">
      <div class="page-title">
@@ -1551,15 +1655,15 @@
       <div class="settings-panel-header">
        <div class="settings-panel-icon"><Film size={21}/></div>
        <div class="settings-panel-intro">
-        <h2>TMDB Movie Metadata</h2>
-        <p>Automatically find movie titles, posters, backdrop artwork, genres and release years.</p>
+        <h2>Movie metadata</h2>
+        <p>Fetch titles, artwork, genres and release years from TMDB.</p>
        </div>
        <Badge variant={tmdbConfigured?'secondary':'outline'} class="integration-status{tmdbConfigured?' configured':''}">{settingsLoading?'Checking…':tmdbConfigured?'● Connected':'○ Not configured'}</Badge>
       </div>
       <form class="settings-form" onsubmit={(event)=>{event.preventDefault();saveTMDB()}}>
        <Label for="tmdb-token">TMDB API key or Read Access Token</Label>
        <Input id="tmdb-token" type="password" bind:value={tmdbToken} autocomplete="off" autocapitalize="off" spellcheck={false} maxlength={2048} placeholder={tmdbConfigured?'Enter a new token to replace the saved one':'Paste your TMDB API key or Read Access Token'} />
-       <p class="settings-hint">Your token is checked directly with TMDB and stored privately on this VPS. For security, the saved token is never displayed.</p>
+       <p class="settings-hint">Cloudflix verifies your token with TMDB and stores it privately on this server. Saved tokens stay hidden.</p>
        <div class="settings-actions">
         <Button type="submit" class="settings-save" disabled={settingsBusy||!tmdbToken.trim()}>{#if settingsBusy}<Spinner class="size-4"/>{:else}<CheckCircle2 size={16}/>{/if} Save &amp; verify token</Button>
         {#if tmdbConfigured}<Button type="button" variant="destructive" class="settings-remove" disabled={settingsBusy} onclick={clearTMDB}><Trash2 size={16}/> Remove token</Button>{/if}
@@ -1571,8 +1675,8 @@
       <div class="settings-panel-header">
        <div class="settings-panel-icon"><RefreshCw size={21}/></div>
        <div class="settings-panel-intro">
-        <h2>Software Updates</h2>
-        <p>Keep Cloudflix current with verified binaries from GitHub Releases. Your downloads and PIN stay intact.</p>
+        <h2>Software updates</h2>
+        <p>Install verified releases from GitHub. Your downloads and PIN stay intact.</p>
        </div>
        {#if updateInfo?.updateAvailable}
         <Badge variant="outline" class="integration-status update-available">● Update available</Badge>
@@ -1613,7 +1717,7 @@
       <div class="settings-panel-header">
        <div class="settings-panel-icon"><MonitorSmartphone size={21}/></div>
        <div class="settings-panel-intro">
-        <h2>Active Sessions</h2>
+        <h2>Active sessions</h2>
         <p>Every browser signed in with your PIN. Sign out any device you don't recognise.</p>
        </div>
        {#if sessionsLoaded}
@@ -1674,8 +1778,8 @@
       <div class="settings-panel-header">
        <div class="settings-panel-icon"><HardDrive size={21}/></div>
        <div class="settings-panel-intro">
-        <h2>Server Access</h2>
-        <p>Access Cloudflix directly using your VPS IP address on default HTTP port 80.</p>
+        <h2>Server access</h2>
+        <p>Connect using your server’s IP address on HTTP port 80.</p>
        </div>
       </div>
       <div class="settings-info">
@@ -1687,18 +1791,29 @@
    {:else}
     <div class="dashboard-content download-page">
      <div class="downloader-heading">
-      <div class="page-title">
-       <span class="eyebrow">Your queue</span>
-       <h1>Downloads</h1>
-       <p>Add movies and track their progress.</p>
-      </div>
+      <div class="page-title"><h1>Downloads</h1></div>
+      <Button variant="outline" size="sm" class="cleanup-button" onclick={()=>void cleanUp()} disabled={cleanupBusy||leftoverCount===0}
+        title={leftoverCount>0
+          ?leftoverCount+' '+(leftoverCount===1?'file':'files')+' no longer belong to any download in your queue.'
+          :'No leftover files detected. The Downloader checks periodically.'}
+        aria-label={leftoverCount>0
+          ?'Clean up '+leftoverCount+' unused '+(leftoverCount===1?'file':'files')+', freeing '+formatBytes(leftoverBytes)
+          :'Clean up unused files, nothing to clean up right now'}>
+       {#if cleanupBusy}<Spinner class="size-4"/>{:else}<Trash2 size={15}/>{/if}
+       Clean up{#if leftoverCount>0} {formatBytes(leftoverBytes)}{/if}
+      </Button>
      </div>
      <div class="stat-grid downloader-stats">
-      <Card.Root class="stat"><div class="stat-icon"><Clapperboard size={17}/></div><div><span>All downloads</span><strong>{movies.length}</strong></div></Card.Root>
+      <Card.Root class="stat"><div class="stat-icon"><Clapperboard size={17}/></div><div><span>Downloads</span><strong>{movies.length}</strong></div></Card.Root>
       <Card.Root class="stat"><div class="stat-icon"><Download size={17}/></div><div><span>Downloading</span><strong>{active}</strong></div></Card.Root>
       <Card.Root class="stat"><div class="stat-icon"><CheckCircle2 size={17}/></div><div><span>Completed</span><strong>{completed}</strong></div></Card.Root>
       <Card.Root class="stat"><div class="stat-icon"><HardDriveDownload size={17}/></div><div><span>Downloaded</span><strong>{formatBytes(movies.reduce((a,m)=>a+m.completed,0))}</strong></div></Card.Root>
-      <Card.Root class="stat"><div class="stat-icon"><Database size={17}/></div><div><span>Space for downloads</span><strong>{storage?.known?formatBytes(storage.available):'—'}</strong></div></Card.Root>
+      <Card.Root class="stat"><div class="stat-icon"><Database size={17}/></div>
+       <div><span>Available</span><strong>{storage?.known?formatBytes(storage.available):'—'}</strong></div>
+       {#if storage?.known&&storage.total>0}
+        <Progress class="storage-usage" value={Math.max(0,Math.min(100,100*(1-storage.free/storage.total)))} aria-label="Disk space used"/>
+       {/if}
+      </Card.Root>
      </div>
      {#if storage&&!storage.known}
       <Alert.Root class="storage-overview">
@@ -1720,46 +1835,29 @@
      <section class="downloader-magnet-panel" aria-label="Add a movie download">
       <form class="magnet-form downloader-magnet-form" onsubmit={(e)=>{e.preventDefault();void add()}}>
        <div class="magnet-panel-heading">
-        <div><h2>Add a download</h2><p>Paste a magnet link to add a movie to your queue.</p></div>
+        <h2>Add a download</h2>
         <Badge variant="outline" class="magnet-media-hint">MP4 · MKV · SRT</Badge>
        </div>
-       <Label for="magnet">Magnet link</Label>
+       <Label for="magnet" class="sr-only">Magnet link</Label>
        <div class="magnet-entry-row">
-        <Textarea id="magnet" bind:value={magnet} placeholder="magnet:?xt=urn:btih:..." rows={1} required spellcheck={false}/>
+        <Textarea id="magnet" bind:value={magnet} placeholder="Paste a magnet link…" rows={1} required spellcheck={false}/>
         <Button class="magnet-add-button" type="submit" disabled={submitting||!magnet.trim()||(tmdbChecked&&!tmdbConfigured)}>
          {#if submitting}<Spinner class="size-4"/>{:else}<Plus size={17}/>{/if}
-         Add download
+         Add magnet
         </Button>
        </div>
-       <p class="magnet-disclaimer"><Shield size={12}/> File size and available space are checked before downloading. Only download content you're authorized to use.</p>
+       <p class="magnet-disclaimer"><Shield size={12}/> Cloudflix checks file size and free space first. Only download content you’re authorized to use.</p>
       </form>
      </section>
      <section class="download-queue-section" aria-label="Download queue">
       <div class="download-queue-toolbar">
        <div class="download-queue-heading">
         <h2>Queue <span>{movies.length}</span></h2>
-        <p>{active} downloading · {completed} completed</p>
        </div>
-       <div class="download-queue-tools">
-        <!-- Always offered, not only when leftovers were already detected: a
-             delete can fail to unlink its files, and Clean up is the way to
-             reclaim them. When nothing is reclaimable it is disabled rather
-             than hidden, so it cannot silently disappear. -->
-        <Button variant="outline" size="sm" class="cleanup-button" onclick={()=>void cleanUp()} disabled={cleanupBusy||leftoverCount===0}
-          title={leftoverCount>0
-            ?leftoverCount+' '+(leftoverCount===1?'file':'files')+' no longer belong to any download in your queue.'
-            :'No leftover files detected. The Downloader checks periodically.'}
-          aria-label={leftoverCount>0
-            ?'Clean up '+leftoverCount+' unused '+(leftoverCount===1?'file':'files')+', freeing '+formatBytes(leftoverBytes)
-            :'Clean up unused files, nothing to clean up right now'}>
-         {#if cleanupBusy}<Spinner class="size-4"/>{:else}<Trash2 size={15}/>{/if}
-         Clean up{#if leftoverCount>0} {formatBytes(leftoverBytes)}{/if}
-        </Button>
-        <div class="download-queue-filters" role="group" aria-label="Filter downloads">
-         <Toggle class="queue-filter-toggle" pressed={queueFilter==='all'} onPressedChange={(pressed)=>{if(pressed)queueFilter='all'}} aria-label="Show all downloads">All</Toggle>
-         <Toggle class="queue-filter-toggle" pressed={queueFilter==='active'} onPressedChange={(pressed)=>{if(pressed)queueFilter='active'}} aria-label="Show in-progress downloads">In progress</Toggle>
-         <Toggle class="queue-filter-toggle" pressed={queueFilter==='completed'} onPressedChange={(pressed)=>{if(pressed)queueFilter='completed'}} aria-label="Show completed downloads">Completed</Toggle>
-        </div>
+       <div class="download-queue-filters" role="group" aria-label="Filter downloads">
+        <Toggle class="queue-filter-toggle" pressed={queueFilter==='all'} onPressedChange={(pressed)=>{if(pressed)queueFilter='all'}} aria-label="Show all downloads">All</Toggle>
+        <Toggle class="queue-filter-toggle" pressed={queueFilter==='active'} onPressedChange={(pressed)=>{if(pressed)queueFilter='active'}} aria-label="Show in-progress downloads">Active</Toggle>
+        <Toggle class="queue-filter-toggle" pressed={queueFilter==='completed'} onPressedChange={(pressed)=>{if(pressed)queueFilter='completed'}} aria-label="Show completed downloads">Completed</Toggle>
        </div>
       </div>
       {#if queueItems.length}
@@ -1772,7 +1870,7 @@
           <div class="download-info queue-info">
            <div class="download-top queue-item-heading">
             <h3 title={m.title}>{m.title}</h3>
-            {#if m.status!=='completed'}<span class="status-pill" class:complete={m.status==='completed'} class:rejected={m.status==='rejected'}>{statusLabel(m.status)}</span>{/if}
+            {#if m.status!=='completed'}<span class="status-pill" class:paused={m.status==='paused'} class:rejected={m.status==='rejected'}>{statusLabel(m.status)}</span>{/if}
            </div>
            {#if m.status==='rejected'}
             <p class="torrent-rejection"><AlertCircle size={13}/> {m.error||'Only MP4/MKV movies and SRT subtitles are supported.'}</p>
@@ -1780,8 +1878,8 @@
             <div class="queue-file-info">
              {#if m.year}<span class="movie-library-tags"><span class="movie-year-badge">{m.year}</span>{#if m.genre}<span class="movie-genre-badge">{m.genre}</span>{/if}</span>{/if}
              <span>{formatBytes(m.completed)} / {formatBytes(m.size)}</span>
-             {#if m.status==='completed'}<span class="queue-ready"><CheckCircle2 size={12}/> Ready to watch</span>{/if}
             </div>
+            {#if m.status==='completed'}<span class="queue-ready"><CheckCircle2 size={12}/> Ready to watch</span>{/if}
             {#if m.status==='downloading'||m.status==='paused'}
              <div class="queue-progress">
               <Progress class="queue-progress-bar" value={percent(m)} aria-label={m.title+' download progress'}/>
@@ -1851,9 +1949,35 @@
      </section>
     </div>
    {/if}
-   <footer class="footer"><span>© Cloudflix · Made with ❤️ by Kobz</span><span>Movie data from <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer">TMDB</a>; not endorsed or certified by TMDB.</span></footer>
+   <footer class="footer"><span>{@render orbitMark()} © Cloudflix · Made with ❤️ by Kobz</span><span>This product uses the <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer">TMDB</a> API but is not endorsed or certified by TMDB.</span></footer>
   </main>
  </div>
+ <Dialog.Root bind:open={quickAdd}>
+  <Dialog.Content class="quick-add" showCloseButton={false}>
+   <Dialog.Header>
+    <Dialog.Title>Add magnet</Dialog.Title>
+    <Dialog.Description>Paste a magnet link to queue a movie.</Dialog.Description>
+   </Dialog.Header>
+   <form onsubmit={(e)=>{e.preventDefault();void add()}}>
+    <Label for="quick-magnet" class="sr-only">Magnet link</Label>
+    <Textarea id="quick-magnet" bind:value={magnet} placeholder="magnet:?xt=urn:btih:..." rows={3} required spellcheck={false} disabled={submitting}/>
+    {#if tmdbChecked&&!tmdbConfigured}
+     <p>Connect TMDB in Settings before adding a movie.</p>
+    {/if}
+    <Dialog.Footer>
+     <Button type="button" variant="outline" disabled={submitting} onclick={()=>{quickAdd=false}}>Cancel</Button>
+     {#if tmdbChecked&&!tmdbConfigured}
+      <Button type="button" onclick={()=>{quickAdd=false;navigate('settings')}}><Settings size={16}/>Open Settings</Button>
+     {:else}
+      <Button type="submit" disabled={submitting||!magnet.trim()}>
+       {#if submitting}<Spinner class="size-4"/>{:else}<Plus size={17}/>{/if}
+       Add download
+      </Button>
+     {/if}
+    </Dialog.Footer>
+   </form>
+  </Dialog.Content>
+ </Dialog.Root>
  {#if fileViewer}
   <Dialog.Root open={Boolean(fileViewer)} onOpenChange={(open)=>{if(!open)closeFileViewer()}}>
    <Dialog.Content class="file-inspector" showCloseButton={false} onInteractOutside={(event)=>event.preventDefault()} aria-label={'Torrent files for '+fileViewer.title} aria-describedby={undefined}>
@@ -1934,11 +2058,31 @@
   <div class="modal-backdrop cinema-player-backdrop" class:cinema-player-tv={tvBrowser} role="presentation">
    <div class="cinema-player-modal" bind:this={playerDialog} tabindex="-1" role="dialog" aria-modal="true" aria-label={'Watch '+selected.title}>
     <header class="cinema-player-heading">
+     <Button variant="ghost" size="icon" class="cinema-player-close" onclick={closeMovie} aria-label="Close player" title="Close player"><ChevronLeft size={20}/></Button>
+     {@render orbitMark()}
      <div class="player-title-group">
       <h2>{selected.title}</h2>
       <p><span class="movie-library-tags"><span class="movie-year-badge">{selected.year||'Movie'}</span>{#if selected.genre}<span class="movie-genre-badge">{selected.genre}</span>{/if}</span> {#if selected.rating>0}<span aria-hidden="true">·</span><Star size={12} fill="currentColor"/> {selected.rating.toFixed(1)} / 10{/if}</p>
      </div>
-     <Button variant="ghost" size="icon" class="cinema-player-close" onclick={closeMovie} aria-label="Close player" title="Close"><X size={18}/></Button>
+     {#if selected.status==='completed' && selectedPlayback.video}
+      <button class="engine-toggle" aria-label="Playback details" title="Playback details" aria-controls="engine-stats" aria-expanded={detailsOpen} onclick={()=>detailsOpen=!detailsOpen}>
+       <span>Cloudflix Engine</span>
+       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.2"/></svg>
+      </button>
+      <div class="cinema-player-hint" id="engine-stats" hidden={!detailsOpen}>
+       {#if activeCompatibleStream}
+        <span>{activeCompatibleStream.copy==='audio'?'Converted audio':activeCompatibleStream.copy==='remux'?'Original video and audio':activeCompatibleStream.adaptive?'Adaptive stream':activeCompatibleStream.quality+'p stream'}</span>
+       {:else}
+        <span>{formatBytes(selectedPlayback.video.size)}</span>
+       {/if}
+       {#if playbackTracks.length}
+        <span>{playbackTracks.length} {playbackTracks.length===1?'subtitle':'subtitles'} available</span>
+       {/if}
+       {#if detailsOpen}
+        {#each details as stat}<span>{stat}</span>{/each}
+       {/if}
+      </div>
+     {/if}
     </header>
     {#if selected.status==='completed' && selectedPlayback.video}
      <div class="cinema-video-frame">
@@ -1977,78 +2121,75 @@
      </div>
      {#if playbackError}<p class="player-error" role="alert"><AlertCircle size={15}/>{playbackError}</p>{/if}
      <div class="cinema-player-toolbar">
-      <div class="cinema-player-hint">
-       {#if activeCompatibleStream}
-        <span>{activeCompatibleStream.copy==='audio'?'Converted audio':activeCompatibleStream.copy==='remux'?'Original video and audio':activeCompatibleStream.adaptive?'Adaptive stream':activeCompatibleStream.quality+'p stream'}</span>
-       {:else}
-        <span>{formatBytes(selectedPlayback.video.size)}</span>
-       {/if}
-       {#if audioInfo?.present===false}<span>This file has no audio track.</span>{/if}
-       {#if playbackTracks.length}
-        <span class="player-toolbar-sep" aria-hidden="true">·</span>
-        <span>{playbackTracks.length} {playbackTracks.length===1?'subtitle':'subtitles'} available</span>
-       {/if}
-       <button class="engine-toggle" aria-expanded={detailsOpen} onclick={()=>detailsOpen=!detailsOpen}>Playback details</button>
-       {#if detailsOpen}
-        <span class="engine-stats">{details.join(' · ')}</span>
-       {/if}
-      </div>
+      {#if audioInfo?.present===false}<p class="cinema-no-audio">This file has no audio track.</p>{/if}
       <div class="cinema-player-actions">
        {#if videoChoices.length>1}
-        <select class="cinema-quality cinema-file" aria-label="Video file" value={selectedPlayback.video.path} onchange={event=>changeVideoFile(event.currentTarget.value)}>
-         {#each videoChoices as file (file.path)}
-          <option value={file.path}>{file.path} · {formatBytes(file.size)}</option>
-         {/each}
-        </select>
+        <label class="cinema-field">
+         <span>Video file</span>
+         <select class="cinema-quality cinema-file" aria-label="Video file" value={selectedPlayback.video.path} onchange={event=>changeVideoFile(event.currentTarget.value)}>
+          {#each videoChoices as file (file.path)}
+           <option value={file.path}>{file.path} · {formatBytes(file.size)}</option>
+          {/each}
+         </select>
+        </label>
        {/if}
        {#if supportsCompatibleStream}
-        <select class="cinema-quality" aria-label="Video quality" value={qualityMode} onchange={(event)=>changeQuality(event.currentTarget.value)}>
-         <option value="auto">Auto quality</option>
-         <option value="original">Original</option>
-         <option value="720">720p</option>
-         <option value="480">480p</option>
-         <option value="360">360p</option>
-         <option value="240">240p · Data saver</option>
-        </select>
+        <label class="cinema-field">
+         <span>Quality</span>
+         <select class="cinema-quality" aria-label="Video quality" value={qualityMode} onchange={(event)=>changeQuality(event.currentTarget.value)}>
+          <option value="auto">Auto quality</option>
+          <option value="original">Original</option>
+          <option value="720">720p</option>
+          <option value="480">480p</option>
+          <option value="360">360p</option>
+          <option value="240">240p · Data saver</option>
+         </select>
+        </label>
        {/if}
        {#if playbackTracks.length||audioOptions.length>1}
        {#await import('$lib/components/ui/select/index.js') then Select}
-       {#if playbackTracks.length}
-        <Select.Root
-         type="single"
-         bind:open={captionMenuOpen}
-         value={selectedSubtitle>=0?String(selectedSubtitle):'none'}
-         onValueChange={(value:string)=>{if(value!==undefined&&value!==null)selectCaptionTrack(value)}}
-        >
-         <Select.Trigger class="cinema-caption-select" size="sm" aria-label="Subtitles">
-          <span class="cinema-caption-face">
-           <Subtitles size={14}/>
-           <Select.Value>{selectedSubtitle>=0?(playbackTracks[selectedSubtitle]?.label||'Subtitles'):'None'}</Select.Value>
-          </span>
-         </Select.Trigger>
-         <Select.Content class={'cinema-caption-menu'+(tvBrowser?' cinema-track-menu-tv':'')}>
-          <Select.Item value="none">None</Select.Item>
-          {#each playbackTracks as sub,i (sub.path)}
-           <Select.Item value={String(i)}>{sub.label}</Select.Item>
-          {/each}
-         </Select.Content>
-        </Select.Root>
-       {/if}
-       {#if audioOptions.length>1&&(supportsCompatibleStream||canSelectNativeAudio)}
-        <Select.Root type="single" bind:open={audioMenuOpen} value={String(selectedAudioIndex??preferredAudio?.index)} onValueChange={selectAudioTrack}>
-         <Select.Trigger class="cinema-audio-select" size="sm" aria-label="Audio track">
-          <span class="cinema-caption-face">
-           <Volume2 size={14}/>
-           <Select.Value>{audioOptions.find(track=>track.index===selectedAudioIndex)?.label||'Audio'}</Select.Value>
-          </span>
-         </Select.Trigger>
-         <Select.Content class={'cinema-caption-menu'+(tvBrowser?' cinema-track-menu-tv':'')}>
-          {#each audioOptions as track (track.index)}
-           <Select.Item value={String(track.index)}>{track.label}</Select.Item>
-          {/each}
-         </Select.Content>
-        </Select.Root>
-       {/if}
+        {#if playbackTracks.length}
+        <div class="cinema-field">
+         <span>Subtitles</span>
+         <Select.Root
+          type="single"
+          bind:open={captionMenuOpen}
+          value={selectedSubtitle>=0?String(selectedSubtitle):'none'}
+          onValueChange={(value:string)=>{if(value!==undefined&&value!==null)selectCaptionTrack(value)}}
+         >
+          <Select.Trigger class="cinema-caption-select" size="sm" aria-label="Subtitles">
+           <span class="cinema-caption-face">
+            <Subtitles size={14}/>
+            <Select.Value>{selectedSubtitle>=0?(playbackTracks[selectedSubtitle]?.label||'Subtitles'):'None'}</Select.Value>
+           </span>
+          </Select.Trigger>
+          <Select.Content class={'cinema-caption-menu'+(tvBrowser?' cinema-track-menu-tv':'')}>
+           <Select.Item value="none">None</Select.Item>
+           {#each playbackTracks as sub,i (sub.path)}
+            <Select.Item value={String(i)}>{sub.label}</Select.Item>
+           {/each}
+          </Select.Content>
+         </Select.Root>
+        </div>
+        {/if}
+        {#if audioOptions.length>1&&(supportsCompatibleStream||canSelectNativeAudio)}
+        <div class="cinema-field">
+         <span>Audio</span>
+         <Select.Root type="single" bind:open={audioMenuOpen} value={String(selectedAudioIndex??preferredAudio?.index)} onValueChange={selectAudioTrack}>
+          <Select.Trigger class="cinema-audio-select" size="sm" aria-label="Audio track">
+           <span class="cinema-caption-face">
+            <Volume2 size={14}/>
+            <Select.Value>{audioOptions.find(track=>track.index===selectedAudioIndex)?.label||'Audio'}</Select.Value>
+           </span>
+          </Select.Trigger>
+          <Select.Content class={'cinema-caption-menu'+(tvBrowser?' cinema-track-menu-tv':'')}>
+           {#each audioOptions as track (track.index)}
+            <Select.Item value={String(track.index)}>{track.label}</Select.Item>
+           {/each}
+          </Select.Content>
+         </Select.Root>
+        </div>
+        {/if}
        {/await}
        {/if}
        {#if supportsCompatibleStream&&playbackError}

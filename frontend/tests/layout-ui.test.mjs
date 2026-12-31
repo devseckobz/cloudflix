@@ -14,7 +14,7 @@ test('scrollbar is slim and dark with hover contrast',()=>{
  assert.match(theme,/::-webkit-scrollbar-track\s*\{\s*background:\s*var\(--background\)/)
 })
 
-test('the Premiere header keeps search alongside library navigation',()=>{
+test('the Orbit header keeps search alongside library navigation',()=>{
  const topbar=component.slice(component.indexOf('<header class="topbar">'),component.indexOf('</header>',component.indexOf('<header class="topbar">'))+9)
  assert.match(topbar,/class="nav-movie-search"/)
  assert.doesNotMatch(topbar,/class="avatar"/)

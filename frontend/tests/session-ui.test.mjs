@@ -48,7 +48,7 @@ test('Settings lists active sessions with IP, browser, dates, status and movie p
  assert.match(settings,/<Card\.Root class="settings-panel sessions-settings-panel"/)
  assert.match(settings,/<div class="settings-panel-icon"><MonitorSmartphone size=\{21\}\/><\/div>/)
  assert.match(settings,/settings-panel-intro/)
- assert.match(settings,/<h2>Active Sessions<\/h2>/)
+ assert.match(settings,/<h2>Active sessions<\/h2>/)
  assert.match(settings,/\{#each sessions as session \(session\.id\)\}/)
  // The heading now renders the full parsed client label (browser + version +
  // platform) instead of the bare browser/platform pair, so it can distinguish
@@ -100,7 +100,7 @@ test('session styles use design tokens only',()=>{
  assert.match(css,/\.session-meta\s*\{[\s\S]*?color:\s*var\(--muted-foreground\)/)
  assert.match(css,/\.session-watching svg\s*\{\s*flex:\s*0 0 auto;\s*color:\s*var\(--primary\)/)
  const start=css.indexOf('/* ---------------------------------------------------------- active sessions */')
- const end=css.indexOf('/* --------------------------------------------------------------- theatre */',start)
+ const end=css.indexOf('/* Orbit player.',start)
  assert.ok(start>0 && end>start,'session styles block must exist')
  const block=css.slice(start,end)
  assert.ok(block.includes('.session-item'),'block must contain the session styles')

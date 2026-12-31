@@ -14,7 +14,8 @@ test('both magnet forms use the same confirmation and respect a dismissed quick 
  assert.equal(app.match(/onsubmit=\{[^\n]*void add\(\)/g)?.length,2)
  assert.match(app,/id="quick-magnet" bind:value=\{magnet\}/)
  assert.match(add,/await call\('settings'\)\s+if\(fromDialog&&!quickAdd\)return/)
- assert.match(app,/choose=\{\(title,magnet\)=>void add\(\{title,magnet\}\)\}/)
+ assert.match(app,/choose=\{add\}/)
+ assert.match(add,/if\(choice\?\.signal\.aborted\)return\s+await call\('magnets','POST'/)
  assert.match(add,/if\(!choice\)magnet=''/)
 })
 

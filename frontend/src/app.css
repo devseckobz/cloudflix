@@ -745,11 +745,23 @@
   gap: 10px;
   margin-bottom: 14px;
 }
-.magnet-panel-heading h2 {
-  margin: 0;
-  font-size: 18px;
+.download-mode { display: flex; align-items: center; gap: 18px; }
+.download-mode button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted-foreground);
+  font-size: 15px;
   font-weight: 650;
-  letter-spacing: -0.3px;
+}
+.download-mode button[aria-pressed=true] { color: var(--primary); border-color: currentColor; }
+.download-mode button:hover { color: var(--foreground); }
+@media (max-width: 500px) {
+  .download-mode { width: 100%; justify-content: space-around; gap: 4px; }
+  .download-mode button { font-size: 13px; gap: 5px; }
+  .magnet-panel-heading .magnet-media-hint { display: none; }
 }
 .magnet-media-hint {
   font-size: 11px;

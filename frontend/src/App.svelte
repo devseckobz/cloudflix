@@ -1,7 +1,6 @@
 <script lang="ts">
  import { onMount, tick } from 'svelte'
- import OnlineSearch from './OnlineSearch.svelte'
- import { onlineTitle } from './lib/live-search.js'
+ import DownloaderSearch from './DownloaderSearch.svelte'
  import { Button } from '$lib/components/ui/button/index.js'
  import * as Card from '$lib/components/ui/card/index.js'
  import { Badge } from '$lib/components/ui/badge/index.js'
@@ -51,6 +50,7 @@
  let storage = $state<Storage|null>(null)
  let error = $state('')
  let magnet = $state('')
+ let pasteMagnet=$state(false)
  let quickAdd = $state(false)
  let magnetDialog = $state<{title:string,magnet:string}|null>(null)
  let stateLoaded = $state(false)
@@ -881,7 +881,7 @@
    if(!selected||!dialog||fileViewer){
     if(!selected&&tvBrowser&&auth==='ready'&&direction&&!fileViewer&&!magnetDialog&&
        !target?.matches('input,textarea,select,[contenteditable=true]')&&!document.querySelector('[role=alertdialog]')){
-     const controls=focusableControls(document.querySelector('.movie-info,.quick-add')??document.body)
+     const controls=focusableControls(document.querySelector('.movie-info,.quick-add,.source-dialog')??document.body)
      const next=target instanceof HTMLElement&&controls.includes(target)
       ?directionalControl(controls,target,key)
       :controls.find(button=>button.matches('.movie-library-card,.queue-watch-button'))??controls[0]
@@ -1275,7 +1275,7 @@
      fail((e as Error).message)
    }
  }
- const add=async(choice?:{title:string,magnet:string})=>{
+ const add=async(choice?:{title:string,magnet:string,signal:AbortSignal})=>{
    if(submitting||(!choice&&!magnet.trim()))return
    submitting=true
    try{
@@ -1283,6 +1283,7 @@
      const fromDialog=quickAdd
      const settings=await call('settings')
      if(fromDialog&&!quickAdd)return
+     if(choice?.signal.aborted)return
      tmdbConfigured=Boolean(settings.tmdbConfigured)
      tmdbChecked=true
      if(!tmdbConfigured){
@@ -1301,10 +1302,12 @@
        confirmLabel:'Start download',
      })
      if(ok!==true)return
+     if(choice?.signal.aborted)return
      await call('magnets','POST',{magnet:pending})
      if(!choice)magnet=''
      notify('Magnet queued. Checking its files for an MP4 or MKV movie before downloading.')
      await refresh()
+     return true
    }catch(e){
      const message=(e as Error).message
      fail(message)
@@ -1469,7 +1472,7 @@
     {#if page==='home'&&searchOpen}
      <label class="nav-movie-search">
       <Search size={16} aria-hidden="true"/>
-      <input bind:this={searchInput} value={search} oninput={(event)=>searchLibrary(event.currentTarget.value)} onkeydown={event=>{if(event.key==='Escape')void toggleSearch()}} enterkeyhint="search" placeholder="Search library, TMDB & magnets" aria-label="Search downloaded movies, TMDB and magnets" maxlength="100" autocomplete="off"/>
+      <input bind:this={searchInput} value={search} oninput={(event)=>searchLibrary(event.currentTarget.value)} onkeydown={event=>{if(event.key==='Escape')void toggleSearch()}} enterkeyhint="search" placeholder="Search your library" aria-label="Search downloaded movies" autocomplete="off"/>
       <button type="button" aria-label="Close search" onclick={toggleSearch}><X size={17} aria-hidden="true"/></button>
      </label>
     {/if}
@@ -1522,9 +1525,6 @@
      {:else if libraryView.movies.length}
       <div class="shelf-header">
        <h2>{search.trim()?'In your library':searchOpen||libraryView.page>1?'Movie library':'Recently added'}</h2>
-       {#if searchOpen&&onlineTitle(search)}
-        <button class="library-view-all" onclick={()=>document.getElementById('online-results')?.scrollIntoView()}>Online results <ChevronRight size={15}/></button>
-       {/if}
        {#if !searchOpen&&libraryView.page===1}
         <button class="library-view-all" onclick={toggleSearch}>View all <ChevronRight size={15}/></button>
        {/if}
@@ -1587,24 +1587,21 @@
        {/if}
        <p class="library-results-count">Showing {libraryView.from}–{libraryView.to} of {libraryView.total}</p>
       </div>
-     {:else if !search.trim()}
+     {:else}
       <Empty.Root class="movie-library-empty">
        <Empty.Header>
         <Empty.Media variant="icon"><Film size={18}/></Empty.Media>
-        <Empty.Title>No movies yet</Empty.Title>
-        <Empty.Description>Your completed movie downloads will appear here as posters.</Empty.Description>
+        <Empty.Title>{search.trim()?'No matches in your library':'No movies yet'}</Empty.Title>
+        <Empty.Description>{search.trim()?'Try another title or year.':'Your completed movie downloads will appear here as posters.'}</Empty.Description>
        </Empty.Header>
        <Empty.Content>
-        <Button variant="outline" size="sm" onclick={()=>navigate('downloader')}>Open Downloader</Button>
+        {#if search.trim()}
+         <Button variant="outline" size="sm" onclick={()=>searchLibrary('')}>Clear search</Button>
+        {:else}
+         <Button variant="outline" size="sm" onclick={()=>navigate('downloader')}>Open Downloader</Button>
+        {/if}
        </Empty.Content>
       </Empty.Root>
-     {/if}
-     {#if searchOpen&&search.trim()&&stateLoaded}
-      {#key search.trim()}
-       <OnlineSearch query={search} localCount={libraryView.total} existing={new Set(movies.map(movie=>movie.hash))}
-        request={(source,query,signal)=>call('search/'+source+'?q='+encodeURIComponent(query),'GET',undefined,signal)}
-        copy={copySearchMagnet} choose={(title,magnet)=>void add({title,magnet})} settings={()=>navigate('settings')} {formatBytes} busy={submitting}/>
-      {/key}
      {/if}
     </section>
     <Dialog.Root open={!!movieInfo} onOpenChange={open=>{if(!open)infoHash=''}}>
@@ -1826,28 +1823,40 @@
       <Alert.Root class="tmdb-required">
        <AlertCircle size={19}/>
        <Alert.Title>TMDB API key required</Alert.Title>
-       <Alert.Description>Set your TMDB API key in Settings before downloading a movie.</Alert.Description>
+       <Alert.Description>Connect TMDB in Settings to search for movies and start downloads.</Alert.Description>
        <Alert.Action>
         <Button variant="outline" size="sm" class="tmdb-settings-button" onclick={()=>navigate('settings')}><Settings size={15}/> Open Settings</Button>
        </Alert.Action>
       </Alert.Root>
      {/if}
      <section class="downloader-magnet-panel" aria-label="Add a movie download">
-      <form class="magnet-form downloader-magnet-form" onsubmit={(e)=>{e.preventDefault();void add()}}>
+      <div class="magnet-form downloader-magnet-form">
        <div class="magnet-panel-heading">
-        <h2>Add a download</h2>
+        <div class="download-mode" role="group" aria-label="Add a download">
+         <button type="button" aria-pressed={!pasteMagnet} onclick={()=>pasteMagnet=false}><Search size={16}/>Find a movie</button>
+         <button type="button" aria-pressed={pasteMagnet} onclick={()=>pasteMagnet=true}><Plus size={16}/>Paste magnet</button>
+        </div>
         <Badge variant="outline" class="magnet-media-hint">MP4 · MKV · SRT</Badge>
        </div>
-       <Label for="magnet" class="sr-only">Magnet link</Label>
-       <div class="magnet-entry-row">
-        <Textarea id="magnet" bind:value={magnet} placeholder="Paste a magnet link…" rows={1} required spellcheck={false}/>
-        <Button class="magnet-add-button" type="submit" disabled={submitting||!magnet.trim()||(tmdbChecked&&!tmdbConfigured)}>
-         {#if submitting}<Spinner class="size-4"/>{:else}<Plus size={17}/>{/if}
-         Add magnet
-        </Button>
-       </div>
-       <p class="magnet-disclaimer"><Shield size={12}/> Cloudflix checks file size and free space first. Only download content you’re authorized to use.</p>
-      </form>
+       {#if !pasteMagnet}
+        <DownloaderSearch existing={new Set(movies.map(movie=>movie.hash))}
+         request={(source,query,signal)=>call('search/'+source+'?q='+encodeURIComponent(query),'GET',undefined,signal)}
+         copy={copySearchMagnet} choose={add} settings={()=>navigate('settings')} {formatBytes} busy={submitting}
+         configured={!tmdbChecked||tmdbConfigured}/>
+       {:else}
+       <form onsubmit={(e)=>{e.preventDefault();void add()}}>
+        <Label for="magnet" class="sr-only">Magnet link</Label>
+        <div class="magnet-entry-row">
+         <Textarea id="magnet" bind:value={magnet} placeholder="Paste a magnet link…" rows={1} required spellcheck={false}/>
+         <Button class="magnet-add-button" type="submit" disabled={submitting||!magnet.trim()||(tmdbChecked&&!tmdbConfigured)}>
+          {#if submitting}<Spinner class="size-4"/>{:else}<Plus size={17}/>{/if}
+          Add magnet
+         </Button>
+        </div>
+        <p class="magnet-disclaimer"><Shield size={12}/> Cloudflix checks file size and free space first. Only download content you’re authorized to use.</p>
+       </form>
+       {/if}
+      </div>
      </section>
      <section class="download-queue-section" aria-label="Download queue">
       <div class="download-queue-toolbar">
@@ -1939,7 +1948,7 @@
         <Empty.Header>
          <Empty.Media variant="icon"><Download size={18}/></Empty.Media>
          <Empty.Title>{movies.length?'No downloads in this view':'Your queue is empty'}</Empty.Title>
-         <Empty.Description>{movies.length?'Try a different filter to see your other downloads.':'Add a magnet link above to start downloading.'}</Empty.Description>
+         <Empty.Description>{movies.length?'Try a different filter to see your other downloads.':'Find a movie or paste a magnet link above to start downloading.'}</Empty.Description>
         </Empty.Header>
         {#if movies.length}
          <Empty.Content><Button variant="outline" size="sm" onclick={()=>queueFilter='all'}>Show all downloads</Button></Empty.Content>

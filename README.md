@@ -26,9 +26,11 @@ The installer aborts if TCP port 80 is occupied, asks you to set a 6-digit PIN, 
 
 ## Live search
 
-Search filters the library immediately. After three characters and a 220 ms typing pause, Cloudflix sends the title to Internet Archive, TMDB if configured, and your optional Torznab indexer. Each source can show results independently. Editing the query cancels pending requests. The server holds up to 128 result pages in memory for two minutes.
+The header search only filters downloaded movies. For new movies, use **Downloader → Find a movie**. After three characters and a 220 ms typing pause, Cloudflix searches TMDB. Editing the query cancels pending requests.
 
-Choose **Find magnets** on a TMDB match to narrow the search by title and year. TMDB supplies metadata only. Internet Archive results require a torrent hash and a listed Creative Commons or public-domain license URL. Open the source link to review the item. Matches depend on the catalog and availability of peers. You can copy a magnet or confirm a download through the usual file and disk checks.
+Select a TMDB movie to open **Magnet sources**. Only then does Cloudflix send its title and year to Internet Archive and your optional Torznab indexer. Each source can respond independently. Choose **Download** beside a release and confirm to queue it, or use **Paste magnet** if you already have a link. Closing the dialog cancels pending source searches. The server caches up to 128 result pages for two minutes.
+
+Internet Archive results require a torrent hash and a listed Creative Commons or public-domain license URL. Open the source link to review the item. Matches depend on the catalog and availability of peers.
 
 To add a movie indexer, set these variables in `/etc/cloudflix/cloudflix.env` and restart the Cloudflix service. Use the full Torznab API endpoint from a trusted Jackett or Prowlarr indexer accessible to the server. Keep the API key in the server environment.
 

@@ -79,8 +79,8 @@ printf '%s  %s\n' "$PROWLARR_WORKER_SHA256" "$work/$worker" | sha256sum -c - >/d
 install -o root -g root -m 0755 "$work/$worker" "$HELPERS/$worker.next"
 mv -fT -- "$HELPERS/$worker.next" "$HELPERS/$worker"
 "$HELPERS/$worker" --setup
-printf '[cloudflix] Search service controls installed. Use Settings to manage Prowlarr.\n'
+printf '[cloudflix] Search controls installed. Use Settings in Cloudflix to manage automatic sources.\n'
 if [[ "${CLOUDFLIX_PROWLARR:-0}" == 1 ]];then
  "$HELPERS/$worker" --enable
- printf '[cloudflix] Prowlarr is available locally at http://127.0.0.1:19696. Complete first-run authentication and add indexers over an SSH tunnel.\n'
+ printf '[cloudflix] Prowlarr is running locally. Cloudflix checks public sources automatically. See Settings for source status.\n'
 fi

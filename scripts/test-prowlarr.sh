@@ -82,6 +82,25 @@ request(){
  printf '%s\n' "$1" | runuser -u cloudflix -- tee /var/lib/cloudflix/prowlarr.request >/dev/null
  "$worker"
 }
+# Exercise the app account and the worker-generated key with no browser,
+# login session or user-supplied configuration, including after migration.
+check_indexer_api(){
+ runuser -u cloudflix -- python3 - "$STATE" <<'PY'
+import json, sys
+from pathlib import Path
+from urllib.request import Request, urlopen
+state = Path(sys.argv[1])
+assert json.loads((state / 'status.json').read_text())['enabled']
+key = (state / 'api-key').read_text().strip()
+def api(path):
+ request = Request('http://127.0.0.1:19696/api/v1/' + path, headers={'X-Api-Key': key})
+ with urlopen(request, timeout=30) as response:
+  assert response.status == 200
+  return json.load(response)
+assert api('indexer') == []
+assert any(row.get('name') == 'Generic Torznab' for row in api('indexer/schema'))
+PY
+}
 trap 'systemctl stop cloudflix-prowlarr.service' EXIT
 bash "$SOURCE/setup-web-updater.sh"
 [[ ! -e /tmp/packages && ! -d "$BIN" && ! -d "$PROFILE" ]]
@@ -110,8 +129,14 @@ if runuser -u cloudflix -- test -w "$STATE/api-key";then exit 1;fi
 [[ "$(ss -H -ltn '( sport = :19696 )' | awk '{print $4}')" == 127.0.0.1:19696 ]]
 [[ "$("$REAL_CURL" --noproxy '*' -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19696/api/v1/indexer)" == 401 ]]
 echo 'PASS: real loopback Prowlarr, health and key permissions'
+check_indexer_api
+echo 'PASS: Cloudflix can discover indexers before Prowlarr UI login'
 touch "$PROFILE/preserved"
 key="$(<"$STATE/api-key")"
+bash "$SOURCE/setup-web-updater.sh"
+[[ "$(cat "$STATE/api-key")" == "$key" && -e "$PROFILE/preserved" ]]
+check_indexer_api
+echo 'PASS: refreshing installed helpers preserves active source management'
 request disable
 grep -q '"enabled":false' "$STATE/status.json"
 [[ ! -s /tmp/pr-pid ]]
@@ -127,12 +152,14 @@ systemctl is-active --quiet cloudflix-prowlarr.service
 request update
 grep -q '"state":"success"' "$STATE/status.json"
 [[ -f "$PROFILE/preserved" && "$(< "$BIN/.cloudflix-version")" != 1.0 ]]
+check_indexer_api
 echo 'PASS: failed upgrade rollback and successful replacement'
 CLOUDFLIX_KEEP_DATA=1 bash "$SOURCE/uninstall.sh"
 [[ -f "$PROFILE/preserved" && ! -e "$BIN" && ! -e "$UNIT" ]]
 touch /etc/systemd/system/cloudflix.service
 CLOUDFLIX_PROWLARR=1 bash "$SOURCE/setup-web-updater.sh"
 [[ -f "$PROFILE/preserved" && "$(cat "$STATE/api-key")" == "$key" ]]
+check_indexer_api
 bash "$SOURCE/uninstall.sh"
 [[ ! -d "$PROFILE" && ! -d "$STATE" && ! -e "$UNIT" && ! -d "$BIN" ]]
 echo 'PASS: retained profile, installer opt-in, full uninstall'

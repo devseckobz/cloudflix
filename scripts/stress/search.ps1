@@ -1,8 +1,9 @@
 # Run in an isolated Linux container. Never use an installed Cloudflix data directory.
 param(
- [ValidateSet('native','hybrid')][string]$Mode='native',
+ [ValidateSet('native','hybrid','automatic')][string]$Mode='native',
  [string]$Volume='cloudflix-hybrid-fixture',
- [string]$Archive='tmp/hybrid/prowlarr.tar.gz'
+ [string]$Archive='tmp/hybrid/prowlarr.tar.gz',
+ [switch]$SharedOrigin
 )
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
@@ -11,11 +12,13 @@ $key=[guid]::NewGuid().ToString('N')
 $mount="type=bind,src=$PSScriptRoot,dst=/stress,readonly"
 $shared=@('--mount',$mount,'--mount',"type=volume,src=$Volume,dst=/bench,readonly",'-e',"FIXTURE_KEY=$key")
 $extra=@()
-if($Mode -eq 'hybrid'){
+if($SharedOrigin){$shared+=@('-e','SHARED_ORIGIN=1')}
+if($Mode -ne 'native'){
  $tar=(Resolve-Path -LiteralPath $Archive).Path
  if((Get-FileHash -LiteralPath $tar).Hash -ne '70997b717873236879c997141d52d30f767aad8f5c0bdb230559262a7c675593'){throw 'Unexpected Prowlarr binary'}
  $extra=@('--mount',"type=bind,src=$tar,dst=/fixture/prowlarr.tar.gz,readonly")
 }
+if($Mode -eq 'automatic'){$extra+=@('--user','root')}
 $id=docker run -d --rm --network none --cpus=2 --memory=1g --memory-swap=1g --name $job @shared @extra cloudflix-prowlarr-test bash /stress/search-server.sh $Mode
 try {
  docker run --rm --network "container:$job" @shared cloudflix-prowlarr-test python3 /stress/hybrid.py $Mode

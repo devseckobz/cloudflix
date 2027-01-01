@@ -38,8 +38,8 @@ class Indexer(http.server.BaseHTTPRequestHandler):
   self.wfile.write(raw)
 
 lock=threading.Lock()
-def start_indexer():
- server=http.server.ThreadingHTTPServer(('127.0.0.1',8914),Indexer)
+def start_indexer(host='127.0.0.1'):
+ server=http.server.ThreadingHTTPServer((host,8914),Indexer)
  threading.Thread(target=server.serve_forever,daemon=True).start()
  return server
 
@@ -67,18 +67,23 @@ def configure():
 
 def bench(mode):
  sources=['open','indexer','custom-extra']
+ if mode=='automatic':
+  from auto_fixture import start_bridge
+  bridge=start_bridge(start_indexer)
+  sources.append('managed')
  if mode=='hybrid':
   configure()
   sources.append('prowlarr')
  # Keep the client, fixture trackers and playback simulation outside the
  # resource-limited cgroup. Both applications share the same CPU and RAM.
  local=threading.local()
- def get(i,path):
+ def get(i,path,payload=None):
   if not hasattr(local,'conn'):
    local.conn=http.client.HTTPConnection('127.0.0.1',8912,timeout=10)
   token=hashlib.sha256(f'fixture-{i}'.encode()).hexdigest()
   start=clock()
-  local.conn.request('GET','/api/'+path,headers={'Cookie':'cloudflix_session='+token})
+  local.conn.request('POST' if payload else 'GET','/api/'+path,body=json.dumps(payload) if payload else None,
+   headers={'Cookie':'cloudflix_session='+token,'Content-Type':'application/json'})
   r=local.conn.getresponse()
   data=json.loads(r.read())
   return r.status,data,(clock()-start)*1000
@@ -88,6 +93,25 @@ def bench(mode):
   except OSError: local.conn.close()
   time.sleep(.1)
  else: raise RuntimeError('Cloudflix unavailable')
+ if mode=='automatic':
+  start=clock()
+  code,result,_=get(0,'search-providers/managed',{'action':'enable'})
+  assert code==200,result
+  for _ in range(240):
+   code,result,_=get(0,'search-providers')
+   auto=result['automatic']
+   if auto['lastCheck'] and not auto['running']:break
+   time.sleep(.25)
+  assert auto['active']==5 and bridge.total()==5,auto
+  print(json.dumps(dict(automatic=auto,setupSeconds=round(clock()-start,2))),flush=True)
+  code,result,_=get(0,'search-providers/automatic',{'refresh':True})
+  assert code==200 and result['automatic']['running'],result
+  for _ in range(120):
+   code,result,_=get(0,'search-providers')
+   if not result['automatic']['running']:break
+   time.sleep(.25)
+  assert result['automatic']['active']==5 and bridge.total()==5 and not result['automatic']['running'],result
+  print('PASS automatic refresh without duplicate registration',flush=True)
  code,body,_=get(0,'search-providers')
  assert code==200 and set(sources)<={p['id'] for p in body['providers'] if p['enabled']},body
  def report(label,rows,elapsed):
@@ -114,6 +138,7 @@ def bench(mode):
  batch('same-title cold',64,'Big Buck Bunny 2008')
  assert counts['native']==counts['extra']==1,counts
  if mode=='hybrid':assert counts['relay']==1,counts
+ if mode=='automatic':assert 1<=counts['relay']<=5,counts
  batch('same-title cached',256,'Big Buck Bunny 2008')
  assert not counts
  # Exercise the queue with distinct queries and verify recovery.
@@ -142,9 +167,9 @@ def bench(mode):
   results=[]
   for j in range(32):
    source=sources[(i+j)%len(sources)]
-   cold=mode=='hybrid' and i==1 and j<4
+   cold=mode!='native' and i==1 and j<4
    if cold:
-    path='search/prowlarr?q=Relay%20'+str(j)
+    path='search/'+sources[-1]+'?q=Relay%20'+str(j)
    elif i%8==0:
     path='search/custom-extra?q=Mixed%20'+str(j)
    else:
@@ -158,8 +183,8 @@ def bench(mode):
  with ThreadPoolExecutor(max_workers=48) as workers:
   rows=[r for group in workers.map(search,range(48)) for r in group]
  report('mixed cached + cold with playback',rows,clock()-start)
- if mode=='hybrid':
-  assert counts.get('relay',0)==4,counts
+ if mode!='native':
+  assert 4<=counts.get('relay',0)<=(20 if mode=='automatic' else 4),counts
   print(json.dumps(dict(coldRelayMs=relay)),flush=True)
  out,_=playback.communicate(timeout=40)
  assert playback.returncode==0

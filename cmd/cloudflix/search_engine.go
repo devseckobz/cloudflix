@@ -54,7 +54,7 @@ type movieSearch struct{
 
 // Don't reuse results across a URL, credentials or provider-name change.
 func providerSearchKey(p searchProvider,query string)searchKey{
- config:=sha256.Sum256([]byte(p.Kind+"\x00"+p.URL+"\x00"+p.Key+"\x00"+p.Name))
+ config:=sha256.Sum256([]byte(p.Kind+"\x00"+p.URL+"\x00"+p.Key+"\x00"+p.Name+"\x00"+strings.Join(p.groups,";")))
  return searchKey{p.ID,strings.ToLower(query),config}
 }
 
@@ -161,6 +161,8 @@ func (s *movieSearch) lookup(ctx context.Context,p searchProvider,query string,k
  var err error
  if p.Kind=="open"{
   hits=rankReleases(openMovieHits(query),p.Kind,query,"")
+ }else if len(p.groups)>1{
+  hits,err=s.searchManaged(ctx,p,query,slots)
  }else{
   hits,err=s.remote(ctx,p,query,slots)
  }

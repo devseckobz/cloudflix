@@ -30,7 +30,7 @@ The header search only filters downloaded movies. For new movies, use **Download
 
 Select a TMDB movie to open **Magnet sources**. Cloudflix Search checks Open Movies locally and sends the title and year to enabled remote providers in parallel. Results appear as each source responds. Duplicate info hashes collapse into one release. Filter by quality or sort by match, seeders or size. Quality and audio labels are inferred from release titles. Choose **Download** and confirm to queue a release, or use **Paste magnet**. Closing the dialog cancels outstanding lookups. The server caches up to 128 result pages for two minutes.
 
-Use **Settings → Search providers** to switch sources on or off, see provider health and optionally enable managed Prowlarr. Cloudflix can install it for you. You still choose and configure your own indexers. See [Hybrid search setup and Docker tests](docs/hybrid-search.md) for existing-server setup, multiple providers and performance measurements.
+Choose **Settings → Cloudflix Search → Enable public sources** and confirm. On servers with the Cloudflix management helper, Cloudflix installs Prowlarr, tests compatible public movie indexers and adds working sources automatically. No SSH tunnel, separate Prowlarr login or manual indexer setup is needed. View source health and control automatic discovery and recovery in the same panel. See [Hybrid search setup and Docker tests](docs/hybrid-search.md) for upgrades, additional providers and measured performance.
 
 Internet Archive results require a torrent hash and a listed Creative Commons or public-domain license URL. Open the source link to review the item. Matches depend on the catalog and availability of peers.
 

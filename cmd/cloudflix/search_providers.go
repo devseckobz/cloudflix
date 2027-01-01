@@ -24,6 +24,7 @@ type searchProvider struct{
  Enabled bool `json:"enabled"`
  Managed bool `json:"managed"`
  URL,Key string `json:"-"`
+ groups []string
 }
 type providerRegistry struct{
  once sync.Once
@@ -99,6 +100,7 @@ func (a *application) lookupSearchProvider(id string)(searchProvider,bool){
  defer reg.mu.RUnlock()
  if id=="managed"{
   info,p:=a.managedStatus()
+  p.groups=a.automatic.searchGroups()
   return p,info.Enabled && p.Key!=""
  }
  for _,p:=range reg.list{if p.ID==id{return p,true}}
@@ -121,7 +123,7 @@ func (a *application) searchProviders(w http.ResponseWriter,r *http.Request){
  for _,p:=range list{
   out=append(out,view{p,a.search.providerHealth(p.ID)})
  }
- respond(w,200,map[string]any{"providers":out,"managed":info})
+ respond(w,200,map[string]any{"providers":out,"managed":info,"automatic":a.automatic.view()})
 }
 
 func (a *application) setSearchProvider(w http.ResponseWriter,r *http.Request){
@@ -217,6 +219,7 @@ func (a *application) manageProwlarr(w http.ResponseWriter,r *http.Request){
  }
  a.initSearchProviders()
  if code,msg:=a.queueProwlarr(req.Action);code!=0{fail(w,code,msg);return}
+ a.automatic.serviceChanged()
  a.search.resetProviders()
  a.searchProviders(w,r)
 }

@@ -181,7 +181,8 @@ func readSearch(source string,r io.Reader)([]searchHit,error){
    if item.Protocol!="" && !strings.EqualFold(item.Protocol,"torrent"){continue}
    hit:=searchHit{Title:item.Title,Size:item.Size,Hash:releaseHash(item.InfoHash,item.MagnetURL,item.DownloadURL)}
    if item.Seeders!=nil{hit.Seeders=strconv.FormatUint(uint64(*item.Seeders),10)}
-   if indexerLabel.MatchString(item.Indexer){hit.Provider=item.Indexer}
+   label:=strings.TrimPrefix(item.Indexer,indexerPrefix)
+   if indexerLabel.MatchString(label){hit.Provider=label}
    add(hit)
   }
  case "indexer":

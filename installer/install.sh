@@ -60,7 +60,6 @@ print_access_url(){
 [[ "${EUID}" -eq 0 ]] || die "Run with root privileges: wget -qO- https://raw.githubusercontent.com/devseckobz/cloudflix/main/installer/install.sh | sudo bash"
 command -v systemctl >/dev/null || die "systemd is required"
 [[ "$(uname -s)" == "Linux" ]] || die "Linux required"
-[[ "${CLOUDFLIX_PROWLARR:-0}" =~ ^[01]$ ]] || die "CLOUDFLIX_PROWLARR must be 0 or 1."
 case "$(uname -m)" in
  x86_64|amd64) ARCH="amd64";;
  *) die "Cloudflix releases require a Linux amd64 (x86_64) server.";;

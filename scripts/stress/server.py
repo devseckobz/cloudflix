@@ -4,10 +4,7 @@ from pathlib import Path
 from urllib.request import urlopen
 
 exe = '/bench/' + sys.argv[1]
-automatic = os.getenv('AUTOMATIC_FIXTURE')=='1' and Path('/.dockerenv').exists()
-root = Path('/var/lib/cloudflix') if automatic else Path(tempfile.mkdtemp(prefix='cf-fixture-'))
-if automatic:
- assert not (root/'cloudflix.db').exists()
+root = Path(tempfile.mkdtemp(prefix='cf-fixture-'))
 os.environ.update(CLOUDFLIX_LISTEN='127.0.0.1:8913', CLOUDFLIX_DATA_DIR=str(root))
 subprocess.run([exe,'pin','set'], input=b'342851\n',check=True)
 app = subprocess.Popen([exe])

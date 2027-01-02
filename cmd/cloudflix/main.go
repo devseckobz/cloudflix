@@ -33,8 +33,7 @@ type application struct {
  db *sql.DB
  engine *engine
  search movieSearch
- providers providerRegistry
- automatic automaticManager
+ preferences searchPreferences
  playback *mkvManager
  tmdbKey string
  dataDir string
@@ -90,14 +89,15 @@ func main() {
  tmdbKey,err:=loadTMDBKey(db,os.Getenv("TMDB_API_KEY"))
  if err!=nil{log.Fatal(err)}
  a:=&application{db:db,dataDir:dataDir,tmdbKey:tmdbKey,playback:newMKVManager(),attempts:make(map[string][]time.Time)}
- a.initSearchProviders()
+ if err:=a.initSearch();err!=nil{log.Fatal(err)}
+ if a.search.disk!=nil{defer a.search.disk.Close()}
  a.engine,err=newEngine(downloads,db,a.tmdbKey)
  if err!=nil{log.Fatal(err)}
  defer a.engine.close()
  a.engine.playback=a.playback
  ctx,cancel:=context.WithCancel(context.Background());defer cancel()
  go a.engine.run(ctx)
- a.startAutomatic(ctx)
+ go retireManagedProwlarr(ctx,a.dataDir)
  mux:=http.NewServeMux()
  mux.HandleFunc("GET /api/health",func(w http.ResponseWriter,r *http.Request){respond(w,200,map[string]any{"status":"ok","version":version})})
  mux.HandleFunc("GET /api/auth/status",a.authStatus)
@@ -107,8 +107,6 @@ func main() {
  mux.HandleFunc("GET /api/search/{source}",a.require(a.searchMovies))
  mux.HandleFunc("GET /api/search-providers",a.require(a.searchProviders))
  mux.HandleFunc("POST /api/search-providers",a.require(a.setSearchProvider))
- mux.HandleFunc("POST /api/search-providers/managed",a.require(a.manageProwlarr))
- mux.HandleFunc("POST /api/search-providers/automatic",a.require(a.setAutomatic))
  mux.HandleFunc("GET /api/movies/{hash}/overview",a.require(a.movieOverview))
  mux.HandleFunc("GET /api/session",a.require(a.sessionResume))
  mux.HandleFunc("POST /api/session/watching",a.require(a.sessionWatching))

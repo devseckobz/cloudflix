@@ -2,6 +2,7 @@
  import { onMount, tick } from 'svelte'
  import DownloaderSearch from './DownloaderSearch.svelte'
  import SearchSettings from './SearchSettings.svelte'
+ import { searchPath } from './lib/live-search.js'
  import { Button } from '$lib/components/ui/button/index.js'
  import * as Card from '$lib/components/ui/card/index.js'
  import { Badge } from '$lib/components/ui/badge/index.js'
@@ -1842,8 +1843,7 @@
        </div>
        {#if !pasteMagnet}
         <DownloaderSearch existing={new Set(movies.map(movie=>movie.hash))}
-         getProviders={signal=>call('search-providers','GET',undefined,signal)}
-         request={(source,query,signal)=>call('search/'+encodeURIComponent(source)+'?q='+encodeURIComponent(query),'GET',undefined,signal)}
+         {call} request={(source,query,signal,original)=>call(searchPath(source,query,original),'GET',undefined,signal)}
          copy={copySearchMagnet} choose={add} settings={()=>navigate('settings')} {formatBytes} busy={submitting}
          configured={!tmdbChecked||tmdbConfigured}/>
        {:else}

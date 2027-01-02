@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'New release tag (for example v0.1.77)'
+        description: 'New release tag (for example v0.1.78)'
         required: true
 permissions:
   contents: read
@@ -24,7 +24,7 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          TAG="v0.1.77"
+          TAG="v0.1.78"
           [[ "$TAG" == "$INPUT_TAG" ]]
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           if git ls-remote --exit-code origin "refs/tags/$TAG"; then

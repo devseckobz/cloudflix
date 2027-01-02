@@ -30,12 +30,3 @@ COPY --from=media --chown=tester:tester /work/internal/mediatools/payload/ ./int
 COPY --from=media --chown=tester:tester /work/tmp/cloudflix-media-sources.tar.gz ./tmp/cloudflix-media-sources.tar.gz
 RUN mkdir -p /home/tester/.cache/go-build
 CMD ["bash","scripts/test-container.sh"]
-
-# Opt-in integration tests run the official Prowlarr .NET binary. Keep ICU
-# out of the normal Cloudflix build and release layers.
-FROM test AS prowlarr-test
-USER root
-RUN apt-get update && apt-get install -y --no-install-recommends libicu76 && rm -rf /var/lib/apt/lists/*
-USER tester
-
-FROM test AS default-test

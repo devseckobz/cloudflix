@@ -1,54 +1,58 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { pollSourceStatus, settingsEndpoint, sourceStatus } from '../src/lib/search-providers.ts'
+import {preferences,qualities,searchSettings,searchStatus} from '../src/lib/search-providers.ts'
 
-const component=readFileSync(new URL('../src/SearchSettings.svelte',import.meta.url),'utf8')
-const managed={available:true,enabled:true,state:'enabled'}
-const automatic={discovery:true,recovery:true,running:false,lastCheck:0,active:0,message:''}
+const defaults={enabled:true,preferredQuality:'auto',preferDirect:true,hideUnseeded:true}
+const config={...defaults,health:'unknown',cacheEntries:3}
 
-test('automation changes never go to the service or provider switches',()=>{
- assert.equal(settingsEndpoint(),'search-providers')
- assert.equal(settingsEndpoint({id:'open',enabled:false}),'search-providers')
- for(const action of ['enable','disable','update']){
-  assert.equal(settingsEndpoint({action}),'search-providers/managed')
+test('loading search settings is read only and forwards the cancellation signal',async()=>{
+ const {signal}=new AbortController()
+ const calls=[]
+ const loaded=await searchSettings(async(...args)=>{
+  calls.push(args)
+  return config
+ },signal)
+ assert.deepEqual(calls,[['search-providers','GET',undefined,signal]])
+ assert.deepEqual(loaded,config)
+})
+
+test('each preference update posts all four preferences with no health or cache fields',async()=>{
+ const {signal}=new AbortController()
+ for(const change of [{enabled:false},{preferDirect:false},{hideUnseeded:false},...qualities.map(preferredQuality=>({preferredQuality}))]){
+  const data=preferences(config,change)
+  const calls=[]
+  const saved=await searchSettings(async(...args)=>{
+   calls.push(args)
+   return {...config,...change}
+  },signal,data)
+  assert.deepEqual(calls,[['search-providers','POST',{...defaults,...change},signal]])
+  assert.deepEqual(saved,{...config,...change})
  }
- for(const change of [{discovery:true},{discovery:false},{recovery:true},{recovery:false},{refresh:true}]){
-  assert.equal(settingsEndpoint(change),'search-providers/automatic')
+ assert.deepEqual(preferences(config,{}),defaults)
+})
+
+test('cache clearing is a separate command preserving non-default options',async()=>{
+ const {signal}=new AbortController()
+ const server={...config,enabled:false,preferredQuality:'720p',cacheEntries:0}
+ const calls=[]
+ const saved=await searchSettings(async(...args)=>{
+  calls.push(args)
+  return server
+ },signal,{clearCache:true})
+ assert.deepEqual(calls,[['search-providers','POST',{clearCache:true},signal]])
+ assert.deepEqual(saved,server)
+})
+
+test('invalid settings do not silently enable external requests or discard preferences',async()=>{
+ const {signal}=new AbortController()
+ for(const bad of [null,{}, {enabled:true}, {...config,enabled:'true'}, {...config,preferredQuality:'8K'}, {...config,preferDirect:null}, {...config,hideUnseeded:1}]){
+  await assert.rejects(searchSettings(async()=>bad,signal),/could not load search settings/)
  }
 })
 
-test('poll through installation and discovery, stop after completion or disable',()=>{
- const checking={...automatic,running:true}
- assert.equal(pollSourceStatus({managed:{...managed,enabled:false,state:'running'}}),true)
- assert.equal(pollSourceStatus({managed,automatic}),true)
- assert.equal(pollSourceStatus({managed,automatic:checking}),true)
- assert.equal(pollSourceStatus({managed,automatic:{...automatic,lastCheck:3}}),false)
- assert.equal(pollSourceStatus({managed,automatic:{...automatic,message:'Unavailable'}}),false)
- assert.equal(pollSourceStatus({managed,automatic:{...automatic,discovery:false}}),false)
- assert.equal(pollSourceStatus({managed}),false)
- assert.equal(pollSourceStatus({managed:{...managed,enabled:false},automatic:checking}),false)
- assert.equal(pollSourceStatus({managed:{...managed,available:false},automatic:checking}),false)
- assert.equal(pollSourceStatus({managed:{...managed,state:'error'},automatic}),false)
-})
-
-test('public source status distinguishes first run, opt-out, no matches and failures',()=>{
- assert.match(sourceStatus(automatic),/first source check/)
- assert.match(sourceStatus({...automatic,lastCheck:20}),/refreshing later/)
- assert.match(sourceStatus({...automatic,discovery:false}),/Turn on discovery/)
- assert.equal(sourceStatus({...automatic,active:1}),'')
- assert.equal(sourceStatus({...automatic,message:'No network'}),'No network')
- assert.match(sourceStatus({...automatic,running:true,message:'Old error'}),/Checking public/)
- assert.match(sourceStatus({...automatic,running:true,discovery:false}),/Checking existing/)
-})
-
-test('enablement stays in Cloudflix and preserves manual provider controls',()=>{
- assert.doesNotMatch(component,/ssh -L|127\.0\.0\.1:19696|How to open Prowlarr/)
- assert.match(component,/confirmDialog\(/)
- assert.match(component,/if\(ok===true\)await load\(\{action\}\)/)
- assert.match(component,/\.filter\(source=>!source.managed\)/)
- assert.match(component,/load\(\{id:source.id,enabled:!source.enabled\}\)/)
- assert.match(component,/role="switch" aria-label="Automatic discovery"/)
- assert.match(component,/role="switch" aria-label="Automatic recovery"/)
- assert.match(component,/load\(\{refresh:true\}\)/)
+test('status reflects known service health and disabled takes priority',()=>{
+ for(const [health,label] of Object.entries({unknown:'Ready',healthy:'Online',degraded:'Recent error',cooldown:'Paused'})){
+  assert.equal(searchStatus({...config,health}),label)
+  assert.equal(searchStatus({...config,health,enabled:false}),'Off')
+ }
 })

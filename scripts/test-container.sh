@@ -13,3 +13,4 @@ for script in installer/*.sh scripts/*.sh; do
  bash -n "$script"
 done
 bash scripts/test-updater-rollback.sh
+bash scripts/test-prowlarr.sh

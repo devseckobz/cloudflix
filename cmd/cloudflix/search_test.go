@@ -19,28 +19,30 @@ func TestOnlineSearchSources(t *testing.T){
   case "/tmdb":
    if q.Get("year")!="2008" || q.Get("query")!="Big Buck Bunny" || q.Get("include_adult")!="false" || r.Header.Get("Authorization")!="Bearer fixture"{t.Error("incorrect TMDB request")}
    fmt.Fprint(w,`{"results":[{"title":"Big Buck Bunny","poster_path":"/bunny.jpg","release_date":"2008-04-10","vote_average":7.5,"genre_ids":[16]}]}`)
-  case "/archive":
-   if !strings.Contains(q.Get("q"),`title:("Big" AND "Buck" AND "Bunny")`) || !strings.Contains(q.Get("q"),"year:2008") || q.Get("output")!="json"{t.Error(q)}
-   fmt.Fprintf(w,`{"response":{"docs":[
+  case "/knaben":
+   if q.Get("q")!="Big Buck Bunny 2008" || q.Get("c")!="3000000" || q.Get("o")!="seeders" || r.Header.Get("Authorization")!=""{t.Error(q)}
+   fmt.Fprintf(w,`{"hits":[
     {"title":["Unexpected metadata"]},
-    {"title":"Big Buck Bunny trailer","year":"2008","btih":"abcdef0123456789abcdef0123456789abcdef01","licenseurl":"https://creativecommons.org/licenses/by/3.0/","identifier":"trailer"},
-    {"title":"Big Buck Bunny","year":2008,"btih":"%s","licenseurl":"https://creativecommons.org/licenses/by/3.0/","identifier":"bunny"}
-   ]}}`,sampleMovieHash)
+    {"title":"Big Buck Bunny trailer","hash":"abcdef0123456789abcdef0123456789abcdef01"},
+    {"title":"Big Buck Bunny 2008","hash":"%s"}
+   ]}`,sampleMovieHash)
   case "/fail":http.Error(w,"private upstream message",429)
   case "/redirect":http.Redirect(w,r,"/tmdb",302)
   }
  }))
  defer server.Close()
- for _,source:=range []string{"tmdb","archive"}{
+ for _,source:=range []string{"tmdb","knaben"}{
   hits,err:=findMovies(context.Background(),source,server.URL+"/"+source,"Big Buck Bunny (2008)","fixture")
-  if err!=nil || len(hits)==0 || hits[0].Year!="2008" || hits[0].Title!="Big Buck Bunny"{t.Fatalf("%s: %+v %v",source,hits,err)}
-  if source=="archive" && len(hits)!=2{t.Fatal(hits)}
+  want:="Big Buck Bunny"
+  if source=="knaben"{want+=" 2008"}
+  if err!=nil || len(hits)==0 || hits[0].Year!="2008" || hits[0].Title!=want{t.Fatalf("%s: %+v %v",source,hits,err)}
+  if source=="knaben" && len(hits)!=1{t.Fatal(hits)}
   hit:=hits[0]
   if source=="tmdb"{
    if hit.Magnet!="" || hit.Poster!="/bunny.jpg" || hit.Rating!=7.5{t.Fatal(hit)}
   }else{
    spec,err:=metadataSpec(hit.Magnet)
-   if err!=nil || spec.InfoHash.HexString()!=sampleMovieHash || !spec.DisallowDataDownload || !strings.Contains(hit.Magnet,"bunny_archive.torrent"){t.Fatal(hit,err)}
+   if err!=nil || spec.InfoHash.HexString()!=sampleMovieHash || !spec.DisallowDataDownload || len(spec.Sources)!=0{t.Fatal(hit,err)}
   }
  }
  for _,path:=range []string{"/redirect","/fail"}{
@@ -53,20 +55,19 @@ func TestOnlineSearchIndexerAndCache(t *testing.T){
  server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   calls.Add(1)
   q:=r.URL.Query()
-  if q.Get("apikey")!="fixture" || q.Get("cat")!="2000" || q.Get("q")!="Big Bunny"{t.Error("incorrect Torznab request")}
-  fmt.Fprintf(w,`<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
-   <item><title>Bunny</title><size>123</size><torznab:attr name="seeders" value="15"/><torznab:attr name="magneturl" value="magnet:?xt=urn:btih:%s&amp;xs=https://ignored.invalid/fixture"/></item>
-   <item><title>Duplicate</title><torznab:attr name="infohash" value="%s"/></item>
-   <item><title>Bad</title><link>https://ignored.invalid</link></item>
-  </channel></rss>`,sampleMovieHash,sampleMovieHash)
+  if q.Get("apikey")!="" || q.Get("c")!="3000000" || q.Get("q")!="Big Bunny"{t.Error("incorrect Knaben request")}
+  fmt.Fprintf(w,`{"hits":[
+   {"title":"Big Bunny","bytes":123,"seeders":15,"magnetUrl":"magnet:?xt=urn:btih:%s&xs=https://ignored.invalid/fixture"},
+   {"title":"Big Bunny","hash":"%s","seeders":1},
+   {"title":"Big Bunny","magnetUrl":"https://ignored.invalid"}
+  ]}`,sampleMovieHash,sampleMovieHash)
  }))
  defer server.Close()
- t.Setenv("CLOUDFLIX_TORZNAB_URL",server.URL)
- t.Setenv("CLOUDFLIX_TORZNAB_KEY","fixture")
  a:=&application{}
+ a.search.endpoint=server.URL
  for _,query:=range []string{"Big++Bunny","big+bunny"}{
-  r:=httptest.NewRequest("GET","/api/search/indexer?q="+query,nil)
-  r.SetPathValue("source","indexer")
+  r:=httptest.NewRequest("GET","/api/search/knaben?q="+query,nil)
+  r.SetPathValue("source","knaben")
   w:=httptest.NewRecorder()
   a.searchMovies(w,r)
   body:=w.Body.String()
@@ -84,9 +85,9 @@ func TestOnlineSearchBadInputs(t *testing.T){
   a.searchMovies(w,r)
   if w.Code!=400{t.Fatal(w.Code)}
  }
- hits,err:=readSearch("archive",strings.NewReader(`{"response":{"docs":[{"identifier":"bunny","title":"Unlicensed","btih":"`+sampleMovieHash+`"},{"identifier":"bunny","title":"Invalid","btih":"1234","licenseurl":"https://creativecommons.org/licenses/by/3.0/"}]}}`))
+ hits,err:=readSearch("knaben",strings.NewReader(`{"hits":[{"title":"Bad category","categoryId":[2000000],"hash":"`+sampleMovieHash+`"},{"title":"Invalid","hash":"1234"}]}`))
  if err!=nil || len(hits)!=0{t.Fatal(hits,err)}
- for _,source:=range []string{"tmdb","archive","indexer"}{
+ for _,source:=range []string{"tmdb","knaben"}{
   if _,err:=readSearch(source,strings.NewReader("not a search response"));err==nil{t.Fatal(source)}
  }
 }

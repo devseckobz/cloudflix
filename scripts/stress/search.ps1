@@ -1,30 +1,22 @@
-# Run in an isolated Linux container. Never use an installed Cloudflix data directory.
-param(
- [ValidateSet('native','hybrid','automatic')][string]$Mode='native',
- [string]$Volume='cloudflix-hybrid-fixture',
- [string]$Archive='tmp/hybrid/prowlarr.tar.gz',
- [switch]$SharedOrigin
-)
+# PowerShell 7.4+, from repository root. No access to real providers or user data.
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
-$job='cf-search-'+[guid]::NewGuid().ToString('N').Substring(0,8)
-$key=[guid]::NewGuid().ToString('N')
-$mount="type=bind,src=$PSScriptRoot,dst=/stress,readonly"
-$shared=@('--mount',$mount,'--mount',"type=volume,src=$Volume,dst=/bench,readonly",'-e',"FIXTURE_KEY=$key")
-$extra=@()
-if($SharedOrigin){$shared+=@('-e','SHARED_ORIGIN=1')}
-if($Mode -ne 'native'){
- $tar=(Resolve-Path -LiteralPath $Archive).Path
- if((Get-FileHash -LiteralPath $tar).Hash -ne '70997b717873236879c997141d52d30f767aad8f5c0bdb230559262a7c675593'){throw 'Unexpected Prowlarr binary'}
- $extra=@('--mount',"type=bind,src=$tar,dst=/fixture/prowlarr.tar.gz,readonly")
-}
-if($Mode -eq 'automatic'){$extra+=@('--user','root')}
-$id=docker run -d --rm --network none --cpus=2 --memory=1g --memory-swap=1g --name $job @shared @extra cloudflix-prowlarr-test bash /stress/search-server.sh $Mode
+$image='cloudflix-search-v2'
+$bench='cloudflix-search-'+[guid]::NewGuid().ToString('N')
+docker build -f scripts/test.Dockerfile -t $image .
+docker volume create $bench | Out-Null
 try {
- docker run --rm --network "container:$job" @shared cloudflix-prowlarr-test python3 /stress/hybrid.py $Mode
- $usage=docker exec $id sh -c 'cd /sys/fs/cgroup; cat cpu.max memory.max memory.swap.max memory.peak; grep "^oom_kill " memory.events; grep "^usage_usec " cpu.stat'
- if ($usage[0] -ne '200000 100000' -or $usage[1] -ne '1073741824' -or $usage[2] -ne '0') {throw 'Unexpected cgroup limits'}
- [ordered]@{mode=$Mode;peakMiB=[math]::Round([double]$usage[3]/1MB,1);oom=$usage[4].Split(' ')[1];cpuSeconds=[math]::Round([double]$usage[5].Split(' ')[1]/1e6,2)}|ConvertTo-Json -Compress
+ docker run --rm --network none --user root -v "${bench}:/bench" $image bash -c 'bash scripts/stress/media.sh && chown tester:tester /bench'
+ docker run --rm --network none -v cloudflix-release-go-v1:/home/tester/.cache/go-build -v "${bench}:/bench" $image bash -c 'npm run build --prefix frontend && go build -ldflags "-X main.knabenEndpoint=http://127.0.0.1:8914/search -X main.tmdbSearchEndpoint=http://127.0.0.1:8914/tmdb" -o /bench/search-v2 ./cmd/cloudflix'
+ $mount="type=bind,src=$PWD/scripts/stress,dst=/stress,readonly"
+ $job=docker run -d --network none --cpus=2 --memory=1g --memory-swap=1g --mount $mount -v "${bench}:/bench:ro" $image python3 /stress/server.py search-v2
+ try {
+  docker exec $job cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max
+  docker run --rm --network "container:$job" -v "${bench}:/bench:ro" --mount $mount $image python3 /stress/search_v2.py
+  docker exec $job cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.events
+ } finally {
+  docker rm -f $job | Out-Null
+ }
 } finally {
- docker stop -t 1 $id | Out-Null
+ docker volume rm $bench | Out-Null
 }

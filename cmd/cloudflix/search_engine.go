@@ -2,129 +2,117 @@ package main
 
 import (
  "context"
- "crypto/sha256"
+ "database/sql"
+ "encoding/json"
  "errors"
- "strings"
+ "net"
+ "net/http"
+ "strconv"
  "sync"
  "time"
+
+ "golang.org/x/time/rate"
 )
 
 const (
- searchCacheLimit=128
- searchRequestLimit=12
  searchProviderLimit=4
- searchQueueLimit=256
  searchProviderQueueLimit=64
- searchQueueWait=2*time.Second
- searchLifetime=2*time.Minute
+ searchQueueWait=4*time.Second
  searchDeadline=5*time.Second
  searchCooldown=30*time.Second
 )
-
 var errSearchBusy=errors.New("search busy")
 var errSearchCooldown=errors.New("provider cooling down")
 
-type searchKey struct{
- provider,query string
- config [32]byte
+type searchHTTPError struct{
+ status int
+ retryAfter string
 }
-type searchPage struct{
- hits []searchHit
- expires time.Time
+func (e *searchHTTPError) Error()string{return "search failed: "+http.StatusText(e.status)}
+func (e *searchHTTPError) pause(now time.Time)time.Time{
+ until:=now.Add(searchCooldown)
+ if e.status==403{until=now.Add(5*time.Minute)}
+ if seconds,err:=strconv.ParseUint(e.retryAfter,10,32);err==nil{
+  if deadline:=now.Add(time.Duration(seconds)*time.Second);deadline.After(until){until=deadline}
+ }else if deadline,err:=http.ParseTime(e.retryAfter);err==nil && deadline.After(until){until=deadline}
+ return until
 }
+
 type searchFlight struct{
  done chan struct{}
  cancel context.CancelFunc
  waiters int
- hits []searchHit
+ page searchPage
  err error
 }
 type searchHealth struct{
  failures int
- updated time.Time
+ updated,until time.Time
+}
+type searchPool struct{
+ slots chan struct{}
+ limit *rate.Limiter
 }
 type movieSearch struct{
- mu sync.Mutex
+ mu,writes sync.Mutex
+ disk *sql.DB
+ endpoint string // local HTTP test fixture only
+ bytes int
  pages map[searchKey]searchPage
  flights map[searchKey]*searchFlight
  health map[string]searchHealth
- network chan struct{}
- providers map[string]chan struct{}
-}
-
-// Don't reuse results across a URL, credentials or provider-name change.
-func providerSearchKey(p searchProvider,query string)searchKey{
- config:=sha256.Sum256([]byte(p.Kind+"\x00"+p.URL+"\x00"+p.Key+"\x00"+p.Name+"\x00"+strings.Join(p.groups,";")))
- return searchKey{p.ID,strings.ToLower(query),config}
-}
-
-func (s *movieSearch) resetProviders(){
- s.mu.Lock()
- defer s.mu.Unlock()
- for _,f:=range s.flights{f.cancel()}
- clear(s.pages)
- clear(s.flights)
- clear(s.health)
+ providers map[string]*searchPool
 }
 
 func (h searchHealth) status(now time.Time)string{
  if h.updated.IsZero(){return "unknown"}
+ if now.Before(h.until){return "cooldown"}
  if h.failures==0{return "healthy"}
- if h.failures>=3 && now.Sub(h.updated)<searchCooldown{return "cooldown"}
  return "degraded"
 }
-
 func (s *movieSearch) providerHealth(id string)string{
  s.mu.Lock()
  defer s.mu.Unlock()
  return s.health[id].status(time.Now())
 }
 
-func (s *movieSearch) query(ctx context.Context,p searchProvider,query string)([]searchHit,error){
- if err:=ctx.Err();err!=nil{return nil,err}
+func (s *movieSearch) query(ctx context.Context,p searchProvider,query string)(searchPage,error){
+ if err:=ctx.Err();err!=nil{return searchPage{},err}
  key:=providerSearchKey(p,query)
  s.mu.Lock()
  now:=time.Now()
- if page,ok:=s.pages[key];ok && now.Before(page.expires){
-  s.mu.Unlock()
-  return page.hits,nil
- }
- // One upstream request per distinct lookup. A canceled tab must not
- // interrupt another tab that is waiting on the same provider and title.
+ page:=s.pages[key]
+ if page.usable(now) && now.Before(page.expires){s.mu.Unlock();return page,nil}
+ // One upstream lookup per title, shared until the last viewer leaves.
  f:=s.flights[key]
  if f==nil{
-  if s.health[p.ID].status(now)=="cooldown"{
-   s.mu.Unlock()
-   return nil,errSearchCooldown
-  }
   pending:=0
   for id:=range s.flights{if id.provider==p.ID{pending++}}
-  // Bound distinct work, not the number of viewers sharing a query.
-  if pending>=searchProviderLimit+searchProviderQueueLimit || (p.Kind!="open" && len(s.flights)>=searchRequestLimit+searchQueueLimit){
+  if pending>=searchProviderLimit+searchProviderQueueLimit{
    s.mu.Unlock()
-   return nil,errSearchBusy
+   if page.usable(now){return page,nil}
+   return searchPage{},errSearchBusy
   }
   if s.flights==nil{
    s.flights=make(map[searchKey]*searchFlight)
    s.pages=make(map[searchKey]searchPage)
    s.health=make(map[string]searchHealth)
-   s.network=make(chan struct{},searchRequestLimit)
-   s.providers=make(map[string]chan struct{})
+   s.providers=make(map[string]*searchPool)
   }
-  slots:=s.providers[p.ID]
-  if p.Kind!="open" && slots==nil{
-   slots=make(chan struct{},searchProviderLimit)
-   s.providers[p.ID]=slots
+  pool:=s.providers[p.ID]
+  if pool==nil{
+   pool=&searchPool{make(chan struct{},searchProviderLimit),rate.NewLimiter(10,12)}
+   s.providers[p.ID]=pool
   }
   upstream,cancel:=context.WithTimeout(context.Background(),searchDeadline)
   f=&searchFlight{done:make(chan struct{}),cancel:cancel}
   s.flights[key]=f
-  go s.lookup(upstream,p,query,key,f,slots)
+  go s.lookup(upstream,p,query,key,f,pool,page)
  }
  f.waiters++
  s.mu.Unlock()
  select{
- case <-f.done:return f.hits,f.err
+ case <-f.done:return f.page,f.err
  case <-ctx.Done():
   s.mu.Lock()
   f.waiters--
@@ -133,69 +121,103 @@ func (s *movieSearch) query(ctx context.Context,p searchProvider,query string)([
    f.cancel()
   }
   s.mu.Unlock()
-  return nil,ctx.Err()
+  return searchPage{},ctx.Err()
  }
 }
 
-// Acquire the provider slot before a global one. Saturated providers wait
-// without consuming the capacity needed by other providers. The queue wait
-// counts against the same overall deadline as the HTTP request.
-func (s *movieSearch) remote(ctx context.Context,p searchProvider,query string,slots chan struct{})([]searchHit,error){
+type requestBudgetKey struct{}
+type requestBudget struct{
+ search *movieSearch
+ provider string
+ limit *rate.Limiter
+ retried bool
+}
+func waitSearchRequest(ctx context.Context)error{
+ b,ok:=ctx.Value(requestBudgetKey{}).(*requestBudget)
+ if !ok{return ctx.Err()}
+ if b.search.providerHealth(b.provider)=="cooldown"{return errSearchCooldown}
+ if err:=b.limit.Wait(ctx);err!=nil{
+  if ctx.Err()!=nil{return ctx.Err()}
+  return errSearchBusy
+ }
+ if b.search.providerHealth(b.provider)=="cooldown"{return errSearchCooldown}
+ return ctx.Err()
+}
+
+func retrySearch(err error)bool{
+ var resp *searchHTTPError
+ if errors.As(err,&resp){
+  return resp.retryAfter=="" && (resp.status==502 || resp.status==503 || resp.status==504)
+ }
+ var network net.Error
+ return errors.As(err,&network) && !errors.Is(err,context.Canceled)
+}
+func (s *movieSearch) remote(ctx context.Context,p searchProvider,query string,pool *searchPool)([]searchHit,error){
+ if s.providerHealth(p.ID)=="cooldown"{return nil,errSearchCooldown}
  wait,cancel:=context.WithTimeout(ctx,searchQueueWait)
  defer cancel()
- for _,pool:=range []chan struct{}{slots,s.network}{
-  select{
-  case pool<-struct{}{}:defer func(){<-pool}()
-  case <-wait.Done():return nil,errSearchBusy
-  }
+ select{
+ case pool.slots<-struct{}{}:defer func(){<-pool.slots}()
+ case <-wait.Done():return nil,errSearchBusy
  }
- if wait.Err()!=nil{return nil,errSearchBusy}
  cancel()
- if s.providerHealth(p.ID)=="cooldown"{return nil,errSearchCooldown}
- return findMovies(ctx,p.Kind,p.URL,query,p.Key)
+ ctx=context.WithValue(ctx,requestBudgetKey{},&requestBudget{search:s,provider:p.ID,limit:pool.limit})
+ hits,err:=findMovies(ctx,p.ID,p.URL,query,p.Key)
+ if err==nil && p.ID=="knaben" && p.Original!=""{return originalReleases(ctx,p,query,hits)}
+ return hits,err
 }
 
-func (s *movieSearch) lookup(ctx context.Context,p searchProvider,query string,key searchKey,f *searchFlight,slots chan struct{}){
+func (s *movieSearch) lookup(ctx context.Context,p searchProvider,query string,key searchKey,f *searchFlight,pool *searchPool,page searchPage){
  defer f.cancel()
- var hits []searchHit
+ if !page.usable(time.Now()){page=s.diskPage(ctx,key)}
+ now:=time.Now()
+ fresh:=page.usable(now) && now.Before(page.expires)
  var err error
- if p.Kind=="open"{
-  hits=rankReleases(openMovieHits(query),p.Kind,query,"")
- }else if len(p.groups)>1{
-  hits,err=s.searchManaged(ctx,p,query,slots)
- }else{
-  hits,err=s.remote(ctx,p,query,slots)
+ var payload []byte
+ if !fresh{
+  var hits []searchHit
+  hits,err=s.remote(ctx,p,query,pool)
+  if err==nil{
+   page=newSearchPage(key,hits,time.Now())
+   payload,_=json.Marshal(page.hits)
+   page.cost=len(payload)+len(page.hits)*320+256
+  }
  }
- if hits==nil && err==nil{hits=[]searchHit{}}
- for i:=range hits{
-  if hits[i].Provider==""{hits[i].Provider=p.Name}else{hits[i].Provider=p.Name+" · "+hits[i].Provider}
+ // Order cache writes and clears without holding the in-memory lock during
+ // SQLite inserts. Canceled lookups cannot repopulate a cleared cache.
+ if payload!=nil{
+  s.writes.Lock()
+  defer s.writes.Unlock()
  }
  s.mu.Lock()
- defer s.mu.Unlock()
- // Last watcher left, or configuration was reset. Never cache an abandoned
- // response, count it as an outage, or replace a newer flight for this key.
  if s.flights[key]!=f{
   f.err=context.Canceled
   close(f.done)
+  s.mu.Unlock()
   return
  }
  delete(s.flights,key)
- now:=time.Now()
- if err==nil{
-  s.health[p.ID]=searchHealth{updated:now}
-  if len(s.pages)>=searchCacheLimit{
-   oldest:=now.Add(searchLifetime)
-   var victim searchKey
-   for k,page:=range s.pages{
-    if !page.expires.After(oldest){victim=k;oldest=page.expires}
-   }
-   delete(s.pages,victim)
+ now=time.Now()
+ if !fresh{
+  h:=s.health[p.ID]
+  if err==nil{
+   if !now.Before(h.until){s.health[p.ID]=searchHealth{updated:now}}
+  }else if err!=errSearchBusy && err!=errSearchCooldown{
+   h.failures++
+   h.updated=now
+   var resp *searchHTTPError
+   if errors.As(err,&resp) && (resp.status==403 || resp.status==429 || resp.retryAfter!=""){
+    if until:=resp.pause(now);until.After(h.until){h.until=until}
+    err=errSearchCooldown
+   }else if h.failures>=3 && !now.Before(h.until){h.until=now.Add(searchCooldown)}
+   s.health[p.ID]=h
   }
-  s.pages[key]=searchPage{hits,now.Add(searchLifetime)}
- }else if err!=errSearchBusy && err!=errSearchCooldown{
-  prev:=s.health[p.ID]
-  s.health[p.ID]=searchHealth{failures:prev.failures+1,updated:now}
  }
- f.hits,f.err=hits,err
+ if err==nil || page.usable(now){
+  s.remember(key,page)
+  f.page=page
+ }else{f.err=err}
  close(f.done)
+ s.mu.Unlock()
+ if payload!=nil{s.persist(key,page,payload)}
 }

@@ -24,24 +24,13 @@ The installer aborts if TCP port 80 is occupied, asks you to set a 6-digit PIN, 
 - **Media tools:** release binaries embed private, static `ffmpeg`/`ffprobe`, extracted to `/var/lib/cloudflix/runtime-tools` on first MKV playback; no system FFmpeg is needed. Built from pinned FFmpeg and x264 sources by `scripts/build-media-tools.sh`; releases ship their sources, recipe, checksums and GPL notices. Cloudflix is MIT; the tools keep their own licenses.
 - **TMDB:** open **Settings → TMDB Movie Metadata** to add a 32-character v3 API key or an API Read Access Token. It is verified against TMDB and stored server-side; the browser never receives it. [Get a token](https://www.themoviedb.org/settings/api).
 
-## Live search
+## Cloudflix Search v2
 
-The header search only filters downloaded movies. For new movies, use **Downloader → Find a movie**. After three characters and a 220 ms typing pause, Cloudflix searches TMDB. Editing the query cancels pending requests.
+The header searches your library. To find a movie online, open **Downloader** and type at least three characters. Cloudflix searches TMDB after a short pause. Select a movie to see releases from Knaben, the only built-in magnet provider. No indexer setup or separate service is required.
 
-Select a TMDB movie to open **Magnet sources**. Cloudflix Search checks Open Movies locally and sends the title and year to enabled remote providers in parallel. Results appear as each source responds. Duplicate info hashes collapse into one release. Filter by quality or sort by match, seeders or size. Quality and audio labels are inferred from release titles. Choose **Download** and confirm to queue a release, or use **Paste magnet**. Closing the dialog cancels outstanding lookups. The server caches up to 128 result pages for two minutes.
+Filter releases by quality or sort by seeders, playback, date or size. Playback hints are estimates based on the release name. Choose **Download** and confirm to queue a release. You can also paste a magnet directly.
 
-Choose **Settings → Cloudflix Search → Enable public sources** and confirm. On servers with the Cloudflix management helper, Cloudflix installs Prowlarr, tests compatible public movie indexers and adds working sources automatically. No SSH tunnel, separate Prowlarr login or manual indexer setup is needed. View source health and control automatic discovery and recovery in the same panel. See [Hybrid search setup and Docker tests](docs/hybrid-search.md) for upgrades, additional providers and measured performance.
-
-Internet Archive results require a torrent hash and a listed Creative Commons or public-domain license URL. Open the source link to review the item. Matches depend on the catalog and availability of peers.
-
-To add a movie indexer, set these variables in `/etc/cloudflix/cloudflix.env` and restart the Cloudflix service. Use the full Torznab API endpoint from a trusted Jackett or Prowlarr indexer accessible to the server. Keep the API key in the server environment.
-
-```ini
-CLOUDFLIX_TORZNAB_URL=http://127.0.0.1:9117/api/v2.0/indexers/INDEXER/results/torznab/api
-CLOUDFLIX_TORZNAB_KEY=YOUR_INDEXER_KEY
-```
-
-The optional indexer must return a public v1 info hash or magnet link. Cloudflix reconstructs public magnets from those hashes. Private tracker credentials and arbitrary torrent download URLs are excluded.
+In **Settings → Cloudflix Search**, choose your preferred quality, favor direct play, hide releases with zero seeders, clear saved searches or turn online search off. [Search details, upgrade behavior and Docker checks](docs/search-v2.md) cover caching, privacy and service interruptions.
 
 ## Update
 

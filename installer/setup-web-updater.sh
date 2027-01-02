@@ -69,18 +69,45 @@ systemctl daemon-reload
 systemctl enable --now cloudflix-update.path
 printf '[cloudflix] Web updater enabled. Use Settings > Software Updates.\n'
 
-# Install only the root-owned control bridge. Download the optional application
-# itself only after an explicit installer or Settings request.
-PROWLARR_WORKER_SHA256=879b8a37fd19f880b7a3e168648475233b6ea2669ea6704241ed7b742d0c5580
-worker=prowlarr-worker.sh
-fetch "$BASE/$worker" "$work/$worker"
-printf '%s  %s\n' "$PROWLARR_WORKER_SHA256" "$work/$worker" | sha256sum -c - >/dev/null
-/bin/bash -n "$work/$worker"
-install -o root -g root -m 0755 "$work/$worker" "$HELPERS/$worker.next"
-mv -fT -- "$HELPERS/$worker.next" "$HELPERS/$worker"
-"$HELPERS/$worker" --setup
-printf '[cloudflix] Search controls installed. Use Settings in Cloudflix to manage automatic sources.\n'
-if [[ "${CLOUDFLIX_PROWLARR:-0}" == 1 ]];then
- "$HELPERS/$worker" --enable
- printf '[cloudflix] Prowlarr is running locally. Cloudflix checks public sources automatically. See Settings for source status.\n'
+# v0.1.76–77 used an opt-in Cloudflix-owned indexer and fixed-purpose
+# worker. Only retire the exact, unmodified legacy installation. Keep the
+# disabled package, profile and credentials for recovery or an older binary.
+retire_legacy_search(){
+ local state=/var/lib/cloudflix-prowlarr helper="$HELPERS/prowlarr-worker.sh"
+ local unit path expected
+ [[ -e "$helper" || -L "$helper" ]] || return 0
+ [[ -d "$state" && ! -L "$state" && "$(stat -c %u:%a "$state")" == 0:750 ]] || return 1
+ [[ -f "$state/lock" && ! -L "$state/lock" ]] || return 1
+ exec 8<"$state/lock" || return 1
+ flock -w 15 8 || return 1
+ for unit in prowlarr-worker.sh cloudflix-prowlarr.path cloudflix-prowlarr-worker.service cloudflix-prowlarr.service;do
+  path="$UNITS/$unit"
+  case "$unit" in
+   prowlarr-worker.sh)
+    path="$helper"
+    expected=879b8a37fd19f880b7a3e168648475233b6ea2669ea6704241ed7b742d0c5580;;
+   cloudflix-prowlarr.path) expected=a562e11e7fa24844aad3a04ba801ee1cfca6ddf00a85ed5b4e64f1a70b041aa2;;
+   cloudflix-prowlarr-worker.service) expected=db4e91f2c7f87152eeb8e0097dd7c64848c3fbe105d653f4a24ee578744d2fc4;;
+   cloudflix-prowlarr.service) expected=da3fb4606a569d40fa411d7de5d40db4c76674b6cb748da6da12bf741d21439a;;
+  esac
+  [[ -f "$path" && ! -L "$path" && "$(stat -c %u "$path")" == 0 ]] || return 1
+  printf '%s  %s\n' "$expected" "$path" | sha256sum -c - >/dev/null || return 1
+  if [[ "$path" != "$helper" ]];then
+   [[ "$(systemctl show "$unit" -p FragmentPath --value)" == "$path" ]] || return 1
+   local overrides
+   overrides="$(systemctl show "$unit" -p DropInPaths --value)" || return 1
+   [[ -z "$overrides" ]] || return 1
+  fi
+ done
+ systemctl disable --now cloudflix-prowlarr.path || return 1
+ systemctl stop cloudflix-prowlarr-worker.service || return 1
+ systemctl disable --now cloudflix-prowlarr.service || return 1
+ rm -f -- "$UNITS"/cloudflix-prowlarr{.path,-worker.service,.service} "$helper" || return 1
+ systemctl daemon-reload || return 1
+ printf '[cloudflix] Legacy search service retired. Its settings are preserved.\n'
+}
+
+if ! retire_legacy_search;then
+ printf '[cloudflix] Legacy search cleanup incomplete. Check for modifications and retry updater setup.\n' >&2
+ exit 1
 fi

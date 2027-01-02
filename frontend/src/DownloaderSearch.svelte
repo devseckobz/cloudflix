@@ -2,16 +2,15 @@
  import { onDestroy } from 'svelte'
  import { ChevronRight, Copy, Download, Film, LoaderCircle, Search, X } from '@lucide/svelte'
  import * as Dialog from '$lib/components/ui/dialog/index.js'
- import { findTitles, findSources, uniqueSources, filterSources, onlineTitle } from './lib/live-search.js'
- import type { SearchProvider, SearchConfiguration } from './lib/search-providers'
+ import { findTitles, findSources, uniqueSources, rankSources, filterSources, onlineTitle, playbackHint } from './lib/live-search.js'
+ import { qualities, searchSettings, type SearchCall, type SearchConfiguration } from './lib/search-providers'
 
- type Movie={title:string,year?:string,poster?:string,rating?:number,genre?:string}
- type Source={title:string,hash:string,magnet:string,year?:string,size?:number,seeders?:string,archiveId?:string,provider?:string,quality?:string,codec?:string,audio?:string,score?:number}
- type Page<T>={results?:T[],unconfigured?:boolean,error?:boolean}
- let {existing,getProviders,request,copy,choose,settings,formatBytes,busy,configured}:{
-  existing:Set<string>,busy:boolean,configured:boolean,
-  getProviders:(signal:AbortSignal)=>Promise<SearchConfiguration>,
-  request:(source:string,query:string,signal:AbortSignal)=>Promise<Page<Movie|Source>>,
+ type Movie={title:string,originalTitle?:string,year?:string,poster?:string,rating?:number,genre?:string}
+ type Source={title:string,hash:string,magnet:string,size?:number,seeders?:string,provider?:string,quality?:string,codec?:string,audio?:string,score?:number,playback?:string,published?:number}
+ type Page<T>={results?:T[],unconfigured?:boolean,error?:boolean,stale?:boolean,cachedAt?:number}
+ let {existing,call,request,copy,choose,settings,formatBytes,busy,configured}:{
+  existing:Set<string>,busy:boolean,configured:boolean,call:SearchCall,
+  request:(source:string,query:string,signal:AbortSignal,original?:string)=>Promise<Page<Movie|Source>>,
   copy:(title:string,magnet:string)=>void,
   choose:(choice:{title:string,magnet:string,signal:AbortSignal})=>Promise<boolean|undefined>,
   settings:()=>void,formatBytes:(size:number)=>string
@@ -19,12 +18,14 @@
 
  let query=$state('')
  let field:HTMLInputElement
+ let config=$state<SearchConfiguration>()
+ let configError=$state(false)
+ let configRetry=$state(0)
  let matches=$state<Page<Movie>>()
  let movie=$state<Movie>()
- let catalogs=$state<Record<string,Page<Source>>>({})
- let providers=$state<SearchProvider[]>()
- let providerError=$state(false)
+ let sources=$state<Page<Source>>()
  let quality=$state('')
+ let showUnseeded=$state(false)
  let sort=$state('best')
  let list=$state<HTMLDivElement>()
  let titleRetry=$state(0)
@@ -32,38 +33,35 @@
  let opener:HTMLButtonElement|undefined
  let selection:AbortController|undefined
  const title=$derived(onlineTitle(query))
- const hits=$derived(uniqueSources(catalogs,providers??[]) as Source[])
- const qualities=$derived(['4K','1080p','720p','480p'].filter(value=>hits.some(hit=>hit.quality===value)))
- const filtered=$derived(filterSources(hits,quality,sort) as Source[])
- const recommended=$derived(hits.find(hit=>(hit.score??0)>0&&!existing.has(hit.hash)))
- const loading=$derived(!providerError&&(!providers||providers.some(source=>!catalogs[source.id])))
- const failed=$derived(providers?.filter(source=>catalogs[source.id]?.error||catalogs[source.id]?.unconfigured)??[])
+ const hits=$derived(config?rankSources(uniqueSources(sources?.results),config) as Source[]:[])
+ const availableQualities=$derived(qualities.filter(value=>hits.some(hit=>hit.quality===value)))
+ const hideZero=$derived(!!config?.hideUnseeded&&!showUnseeded)
+ const visible=$derived(filterSources(hits,quality,'best',hideZero) as Source[])
+ const filtered=$derived(filterSources(visible,'',sort) as Source[])
+ const recommended=$derived(visible.find(hit=>(hit.score??0)>0&&!existing.has(hit.hash)&&hit.seeders!=='0'))
+ const hiddenZero=$derived(hideZero&&hits.some(hit=>hit.seeders==='0'))
+ const releaseDate=new Intl.DateTimeFormat(undefined,{dateStyle:'medium'})
 
+ $effect(()=>{
+  configRetry
+  const controller=new AbortController()
+  configError=false
+  searchSettings(call,controller.signal).then(result=>{
+   if(!controller.signal.aborted)config=result
+  }).catch(()=>{
+   if(!controller.signal.aborted)configError=true
+  })
+  return ()=>controller.abort()
+ })
  $effect(()=>{
   titleRetry
   matches=undefined
-  if(configured)return findTitles(title,request,(page:Page<Movie>)=>matches=page)
+  if(configured&&config?.enabled)return findTitles(title,request,(page:Page<Movie>)=>matches=page)
  })
  $effect(()=>{
   sourceRetry
-  const selected=movie
-  if(!selected)return
-  catalogs={}
-  providers=undefined
-  providerError=false
-  const controller=new AbortController()
-  let cancel:(()=>void)|undefined
-  getProviders(controller.signal).then(config=>{
-   if(controller.signal.aborted)return
-   providers=config.providers.filter(source=>source.enabled)
-   cancel=findSources(selected,providers,request,(id:string,page:Page<Source>)=>catalogs[id]=page)
-  }).catch(()=>{
-   if(!controller.signal.aborted)providerError=true
-  })
-  return ()=>{
-   controller.abort()
-   cancel?.()
-  }
+  sources=undefined
+  if(movie)return findSources(movie,request,(page:Page<Source>)=>sources=page)
  })
  function clear(){
   query=''
@@ -72,6 +70,7 @@
  function open(hit:Movie,button:HTMLButtonElement){
   opener=button
   quality=''
+  showUnseeded=false
   sort='best'
   selection=new AbortController()
   movie=hit
@@ -81,25 +80,35 @@
   selection=undefined
   movie=undefined
  }
+ function retrySources(){
+  quality=''
+  sourceRetry++
+  list?.scrollTo(0,0)
+ }
  onDestroy(()=>selection?.abort())
  async function download(hit:Source){
   const signal=selection?.signal
   if(!signal||busy)return
-  const title=hit.archiveId?hit.title+' · '+hit.archiveId:hit.title
-  if(await choose({title,magnet:hit.magnet,signal})&&!signal.aborted)close()
+  if(await choose({title:hit.title,magnet:hit.magnet,signal})&&!signal.aborted)close()
  }
 </script>
 
 <div class="movie-lookup" role="search" aria-label="Find a movie to download">
  <Search size={18} aria-hidden="true"/>
  <input type="text" aria-label="Search TMDB movies" placeholder="Search TMDB by movie title" maxlength="100" autocomplete="off"
-  enterkeyhint="search" disabled={!configured} bind:this={field} bind:value={query}
+  enterkeyhint="search" disabled={!configured||!config?.enabled} bind:this={field} bind:value={query}
   onkeydown={event=>{if(event.key==='Escape')clear()}}/>
  {#if query}<button aria-label="Clear movie search" onclick={clear}><X size={18}/></button>{/if}
 </div>
 
 {#if configured}
- {#if !query.trim()}
+ {#if configError}
+  <p class="hint" role="alert">Couldn’t load search settings. <button class="link" onclick={()=>configRetry++}>Retry</button></p>
+ {:else if !config}
+  <p class="hint" role="status">Loading search settings…</p>
+ {:else if !config.enabled}
+  <p class="hint">Online search is off. <button class="link" onclick={settings}>Open Settings</button></p>
+ {:else if !query.trim()}
   <p class="hint">Select a movie to see available magnet sources.</p>
  {:else if !title}
   <p class="hint">Enter at least three characters of a movie title.</p>
@@ -109,11 +118,14 @@
   <p class="hint">Connect TMDB to search. <button class="link" onclick={settings}>Open Settings</button></p>
  {:else if matches.error}
   <p class="hint" role="status">TMDB is unavailable. <button class="link" onclick={()=>titleRetry++}>Retry</button></p>
- {:else if !matches.results?.length}
+ {:else if !matches.results?.length&&!matches.stale}
   <p class="hint" role="status">No movies found on TMDB. Try a different title or year.</p>
  {:else}
+  {#if matches.stale}
+   <p class="hint saved" role="status">TMDB is unavailable. {matches.results?.length?'Showing saved movies.':'No saved matches.'} <button class="link" onclick={()=>titleRetry++}>Retry</button></p>
+  {/if}
   <section class="title-grid" aria-label="TMDB results">
-   {#each matches.results as hit}
+   {#each matches.results??[] as hit}
     <button class="title-hit" aria-haspopup="dialog" aria-label={['Show sources for',hit.title,hit.year].filter(Boolean).join(' ')} onclick={event=>open(hit,event.currentTarget)}>
      <span class="art">
       <Film size={20}/>
@@ -142,45 +154,53 @@
    <div class="source-controls" hidden={!hits.length}>
     {#if hits.length}
      <div class="filters" role="group" aria-label="Filter by video quality">
-      {#each ['',...qualities] as value}
+      {#each ['',...availableQualities] as value}
        <button aria-pressed={quality===value} onclick={()=>{quality=value;list?.scrollTo(0,0)}}>{value||'All'}</button>
       {/each}
      </div>
      <select aria-label="Sort magnet sources" bind:value={sort} onchange={()=>list?.scrollTo(0,0)}>
       <option value="best">Best match</option>
-      <option value="seeds">Most seeds</option>
+      <option value="seeds">Most seeders</option>
+      <option value="quality">Highest quality</option>
+      <option value="playback">Best playback</option>
+      <option value="newest">Newest release</option>
       <option value="small">Smallest first</option>
       <option value="large">Largest first</option>
      </select>
     {/if}
    </div>
    <div class="source-list" bind:this={list}>
-    {#if providerError}
-     <p class="hint" role="alert">Can’t load search providers. <button class="link" onclick={()=>sourceRetry++}>Retry</button></p>
-    {:else if providers?.length===0}
-     <p class="hint" role="status">No search providers enabled. <button class="link" onclick={()=>{close();settings()}}>Open Settings</button></p>
+    {#if !sources}
+     <p class="hint" role="status"><LoaderCircle class="spin" size={16}/>Finding sources…</p>
+    {:else if sources.unconfigured}
+     <p class="hint" role="status">Online search is off. <button class="link" onclick={()=>{close();settings()}}>Open Settings</button></p>
+    {:else if sources.error}
+     <p class="hint" role="alert">Live search is unavailable. <button class="link" onclick={retrySources}>Retry</button></p>
+    {:else if sources.stale}
+     <p class="hint saved" role="status">Live search is unavailable. {hits.length?'Showing saved results':'No saved matches'}{sources.cachedAt?' from '+new Date(sources.cachedAt*1000).toLocaleString():''}. <button class="link" onclick={retrySources}>Retry</button></p>
+    {:else if !hits.length}
+     <p class="hint" role="status">No magnet sources found. Try another movie or paste a magnet link.</p>
     {/if}
-    {#if loading}<p class="hint" role="status"><LoaderCircle class="spin" size={16}/>Finding sources…</p>{/if}
     {#each filtered as hit (hit.hash)}
-     {@const sourceLabel=hit.title+' · '+(hit.archiveId||hit.hash.slice(0,8))}
+     {@const sourceLabel=hit.title+' · '+hit.hash.slice(0,8)}
+     {@const playback=playbackHint(hit.playback)}
      <article>
       <div class="name">
-       {#if (hit===recommended&&!loading)||hit.quality||hit.codec||hit.audio}
+       {#if hit===recommended||hit.quality||hit.codec||hit.audio||playback}
         <div class="tags">
-         {#if hit===recommended&&!loading}<span class="best">Best match</span>{/if}
+         {#if hit===recommended}<span class="best">Recommended</span>{/if}
          {#if hit.quality}<span>{hit.quality}</span>{/if}
          {#if hit.codec}<span>{hit.codec}</span>{/if}
          {#if hit.audio}<span>{hit.audio}</span>{/if}
+         {#if playback}<span class:direct={hit.playback==='direct'}>{playback}</span>{/if}
         </div>
        {/if}
        <strong>{hit.title}</strong>
        <small>
-        {hit.provider}
-        {#if hit.archiveId}
-         · <a href={'https://archive.org/details/'+hit.archiveId} target="_blank" rel="noopener noreferrer">{hit.archiveId}</a>
-        {/if}
+        {hit.provider||'Knaben'}
         {#if hit.size} · {formatBytes(hit.size)}{/if}
-        {#if hit.seeders} · {hit.seeders} seeds{/if}
+        {#if hit.seeders} · {hit.seeders} {hit.seeders==='1'?'seeder':'seeders'}{/if}
+        {#if hit.published} · {releaseDate.format(hit.published*1000)}{/if}
        </small>
       </div>
       <div class="actions">
@@ -193,16 +213,13 @@
       </div>
      </article>
     {/each}
-    {#if !loading&&!hits.length&&!failed.length&&providers?.length}
-     <p class="hint" role="status">No magnet sources found for this movie. Try another title or paste a magnet link.</p>
-    {:else if !loading&&hits.length&&!filtered.length}
+    {#if hiddenZero}
+     <p class="hint" role="status">{!filtered.length?'No matches with these filters. ':''}Releases without seeders are hidden. <button class="link" onclick={()=>{showUnseeded=true;list?.scrollTo(0,0)}}>Show hidden releases</button></p>
+    {:else if hits.length&&!filtered.length}
      <p class="hint" role="status">No matches at this quality. <button class="link" onclick={()=>quality=''}>Show all</button></p>
     {/if}
-    {#if failed.length}
-     <p class="hint" role="status">{failed.map(source=>source.name).join(', ')} unavailable. <button class="link" onclick={()=>{quality='';sourceRetry++}}>Retry</button></p>
-    {/if}
    </div>
-   <small class="note">Check the release title before downloading. Only download movies you’re authorized to use.</small>
+   <small class="note">Playback labels are estimates. Check the release title and only download movies you’re authorized to use.</small>
   </Dialog.Content>
  {/if}
 </Dialog.Root>
@@ -216,13 +233,16 @@
  .title-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); column-gap: 22px; margin-top: 16px; }
  .title-hit,article { text-align: left; padding: 12px 0; border-top: 1px solid var(--border); min-width: 0; }
  .title-hit :global(svg) { flex: none; color: var(--muted-foreground); }
- .title-hit:hover strong,.title-hit:hover :global(svg),.link,a:hover { color: var(--primary); }
+ .title-hit:hover strong,.title-hit:hover :global(svg),.link { color: var(--primary); }
  .art { width: 44px; height: 66px; flex: none; display: grid; place-items: center; position: relative; background: var(--background); border-radius: 7px; overflow: hidden; }
  img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
  .name { min-width: 0; flex: 1; overflow-wrap: anywhere; }
  strong { display: block; font-size: 15px; line-height: 1.35; margin-bottom: 4px; }
  small,.hint { color: var(--muted-foreground); font-size: 13px; }
- .hint { margin: 10px 0 0; gap: 7px; }
+ .hint { margin: 10px 0 0; gap: 7px; flex-wrap: wrap; }
+ .saved { color: var(--warning); }
+ .tags .direct { color: var(--success); }
+ .link { min-height: 40px; }
  .source-list .hint { padding-bottom: 12px; }
  :global([data-slot="dialog-content"].source-dialog) {
   max-width: min(720px,100vw - 24px);
@@ -255,10 +275,8 @@
  .tags span { font-size: 11px; font-weight: 650; color: var(--muted-foreground); background: var(--secondary); padding: 2px 6px; border-radius: 5px; }
  .tags .best { color: var(--primary); background: color-mix(in oklch,var(--primary) 12%,transparent); }
  .source-list { grid-row: 3; padding: 0 22px; overflow-y: auto; overscroll-behavior: contain; }
- .source-list .hint { flex-wrap: wrap; overflow-wrap: anywhere; }
- .source-list .hint button { min-height: 40px; }
+ .source-list .hint { overflow-wrap: anywhere; }
  article:first-child { border: none; }
- a { text-decoration: underline; text-underline-offset: 3px; }
  .icon { color: var(--primary); border: 1px solid var(--border); }
  .icon:hover { background: var(--accent); }
  .actions,.queue { gap: 7px; }
